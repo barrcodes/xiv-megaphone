@@ -1,128 +1,104 @@
 <div align="center">
-  <h1>xiv-megaphone</h1>
+  <h1>XIV Megaphone</h1>
 
-  ![Icon](frontend/art-assets/icon-wake-256.png)
+  <img src="frontend/art-assets/icon-wake-256.png" alt="Megaphone" width="128" />
 
-  A Windows desktop application to simplify AI TTS for FFXIV, built with Electron + React + Vite.
+### Hear the story you've been reading.
+
+Bring unvoiced Final Fantasy XIV dialogue to life with natural, expressive AI voices that respond in real time. Available on Windows.
 
   [![Join our Discord](https://img.shields.io/badge/JOIN%20DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/GSEuGqAGAf) [![Latest Release](https://img.shields.io/github/v/release/barrcodes/xiv-megaphone?style=for-the-badge&logo=github&label=Latest%20Release)](https://github.com/barrcodes/xiv-megaphone/releases/latest)
+
+40,000+ speech requests processed
+
+### ▶ Hear it for yourself
+
+[<img src="screenshots/megaphone-teaser.png" alt="Watch the Megaphone teaser on YouTube" width="640" />](https://www.youtube.com/watch?v=SIuOKiCDvGE)
+
 </div>
 
-## Trial Credits
+Whether you're giving your eyes a break, playing in a second language, or wondering what your favorite side quest sounds like, just start a conversation. Megaphone picks a voice for each NPC and streams speech as it's generated, so it can keep up with the dialogue.
 
-This app is brand new, built solely by me, and completely bootstrapped with very minimal budget - hence there is no easy free trial sign-up. But if you want to help me beta test the app, I can spare a couple bucks in credit in return for feedback and testing!
+## Try it free
 
-[![trial](screenshots/trial.png)](https://discord.com/invite/GSEuGqAGAf)
+[Join the Discord](https://discord.gg/GSEuGqAGAf) and ask me for trial credits. I send them out personally. No purchase required.
 
-### Watch the teaser
+Megaphone is free to download. After the trial, buy credits as you go to cover the cost of generating speech.
 
-[<img src="./screenshots/megaphone-teaser.png" width="360" />](https://www.youtube.com/watch?v=SIuOKiCDvGE)
+## Getting started
 
-## Prerequisites
+You'll need FFXIV and [XIVLauncher](https://goatcorp.github.io/) with Dalamud.
 
-- **Final Fantasy XIV**
-- **[XIVLauncher](https://goatcorp.github.io/)** — custom launcher that enables Dalamud plugins ([GitHub](https://github.com/goatcorp/FFXIVQuickLauncher))
-- **[TextToTalk](https://github.com/karashiiro/TextToTalk)** — Dalamud plugin (install via the Dalamud plugin manager)
+### 1. Install Megaphone
 
-## Installation
+Download and run `xiv-megaphone-<version>.Setup.exe` from the [latest release](https://github.com/barrcodes/xiv-megaphone/releases/latest).
 
-1. Go to the [Releases](../../releases) page.
-2. Download the latest `.exe` installer.
-3. Run the installer and launch the application.
-4. Create an account
+Launch Megaphone, create an account and sign in. [Request trial credits](https://discord.gg/GSEuGqAGAf) or buy credits in the app.
 
-## Setup
+### 2. Connect TextToTalk
 
-### Dalamud Setup
+Install [TextToTalk](https://github.com/karashiiro/TextToTalk) through the in-game Dalamud plugin manager. Version 1.39.2 and later include Megaphone.
 
-Install **TextToTalk** via the Dalamud plugin manager in-game. Starting with TextToTalk 1.39.2, Megaphone support is built in.
+Open TextToTalk settings, go to **Voices** and select **Megaphone** from the provider dropdown.
 
-In the plugin settings, select **"megaphone"** from the provider dropdown in the Voices section — no other settings need to change out of the box.
+![Megaphone selected as the TextToTalk provider](screenshots/ttt-megaphone.png)
 
-![text-to-talk](screenshots/ttt-megaphone.png)
+### 3. Talk to an NPC
 
-### Presets
+Leave Megaphone running and start an unvoiced conversation. The default preset picks voices by race and gender, with assignments for beast tribes and some named NPCs.
 
-A default preset ships with the app and is selected automatically. It provides custom voices for all race/gender combinations as well as beast tribes and a few notable named NPCs out of the box. More voices and features to come!
+## Make it your own
 
-### Volume Control
+### Voices
 
-When connected, a volume slider appears in the sidebar. Volume is saved between sessions.
+Create a preset to give individual characters a different voice. Here I've given Alphinaud the voice of a Lalafell.
 
-The final output volume combines three factors:
-- **TextToTalk** sends the FFXIV master × voice volume from in-game
-- **Gain** multiplier adjusts per-voice levels server-side (some voices are louder than others)
-- **Volume slider** multiplier lets you tune down the volume of tts voices relative to in-game voices as desired
+![Custom voice assignment for Alphinaud](screenshots/megaphone-voice-override.png)
 
-### Custom Voice Assignments & Lexicon
+### Pronunciation
 
-![preset-list](screenshots/megaphone-preset-list.png)
+Use the lexicon to teach Megaphone how to pronounce your Warrior of Light's name. You can even have NPCs call you by a nickname.
 
-You can create a preset to add your own custom voices overrides! Make one character sound like another. Here I've set Alphinaud to sound like a Lalafell.
+![Custom pronunciation entries in the lexicon](screenshots/megaphone-lexicon.png)
 
-![voice-override](screenshots/megaphone-voice-override.png)
+### Volume
 
-You can also add your own lexicon to make things sound the way you want them to! Get opinionated! My personal favorite is to change my character's name to something fun.
+Once connected, use the sidebar slider to balance generated speech with in-game voice acting. Megaphone remembers your setting, follows FFXIV's master and voice volumes, and adjusts for differences in loudness between voices.
 
-![lexicon](screenshots/megaphone-lexicon.png)
+## FAQ
 
-## Notes
+### Do I need a powerful GPU?
 
-- After any FFXIV patch, Dalamud becomes temporarily incompatible and plugins stop working for a few days — longer after an expansion launch. This is normal; wait for Dalamud and plugin updates to catch up before using this.
-- The app must be running before you enter a dialogue that triggers speech. It does not replay missed lines.
-- Only one instance should be running at a time.
+No. Speech is generated in the cloud, so there's no voice model to download or run on your PC.
 
-# Development and Contributing
+### Will it work after an FFXIV patch?
 
-## Development Prerequisites
+After a game patch, Dalamud and its plugins may need a few days to catch up, especially after an expansion launch.
 
-- [Node.js](https://nodejs.org/) 20.19+ required by electron-vite
-- [Bun](https://bun.sh/) recommended package manager and script runner
+### Is Megaphone affiliated with Square Enix?
 
-## Install
+No. Megaphone is an independent project. Using third-party tools violates FFXIV's terms of service and can put your account at risk.
 
-```sh
-./instal.sh
-```
+### Why am I not hearing dialogue?
 
-or
+Check that only one copy of Megaphone is running and that TextToTalk has Megaphone selected. Start a new conversation once connected. Megaphone can't replay missed lines.
 
-```powershell
-./install.ps1
-```
+Still stuck? [Ask me on Discord](https://discord.gg/GSEuGqAGAf) or [open an issue](https://github.com/barrcodes/xiv-megaphone/issues).
 
-## Dev (with HMR)
+## Community
 
-```sh
-cd frontend
-bun run dev
-```
+I'm a solo developer, and many of Megaphone's features started as suggestions from players. If you have an idea or want to tell me how you use it, [I'd love to hear from you on Discord](https://discord.gg/GSEuGqAGAf).
 
-Opens an Electron window. The renderer hot-reloads on file changes; the main process restarts on main/preload changes.
+## Development and contributing
 
-## Build
+The desktop app uses Electron, React, Vite and TypeScript. Install [Node.js](https://nodejs.org/) 20.19+ and [Bun](https://bun.sh/), then run `./install.sh` or `./install.ps1` from the repository root.
 
-```sh
-bun run build
-```
+Run these commands from `frontend/`:
 
-Compiles all three processes to `out/`.
-
-## Package (Windows installer)
-
-```sh
-bun run build:make
-```
-
-Produces an NSIS installer in `out/make/[platform]`.
-
-## Lint
-
-```sh
-bun run lint       # check
-bun run lint:fix   # auto-fix
-```
-
----
-
-<sub>The xiv-megaphone voice API follows the same protocol as [TextToTalk](https://github.com/karashiiro/TextToTalk), so TextToTalk can also be configured to use xiv-megaphone as its TTS provider. However, we recommend using the xiv-megaphone plugin for the best experience.</sub>
+| Command | Result |
+| --- | --- |
+| `bun run dev` | Launch with hot reload |
+| `bun run test` | Run tests |
+| `bun run lint` | Check formatting and lint rules |
+| `bun run build` | Compile to `build/` |
+| `bun run build:make` | Create the Windows installer in `out/make/squirrel.windows/x64/` |
