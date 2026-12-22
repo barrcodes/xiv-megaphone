@@ -1,5 +1,5 @@
 import type { WebContents } from "electron";
-import type { ConnectionStatus, Preset } from "../shared/types";
+import type { ConnectionStatus } from "../shared/types";
 import { TtsSocket } from "../tts-client/index";
 
 type ConnectionChangeHandler = (status: ConnectionStatus) => void;
@@ -18,20 +18,17 @@ export class TtsManager {
     this.webContents = wc;
   }
 
-  connect(opts: { port: number; preset: Preset }) {
+  connect(opts: { port: number }) {
     if (this.status === "connected" || this.status === "connecting") return;
     this.status = "connecting";
     this.onChange(this.status);
 
-    this.currentPreset = opts.preset;
-    this.currentPort = opts.port;
     if (!this.webContents) {
       throw new Error("WebContents not set. Call setWebContents first.");
     }
 
     this.socket = new TtsSocket({
       port: opts.port,
-      preset: opts.preset,
       webContents: this.webContents,
       onConnected: () => {
         this.status = "connected";
@@ -56,11 +53,5 @@ export class TtsManager {
 
   getStatus(): ConnectionStatus {
     return this.status;
-  }
-
-  updatePreset(preset: Preset) {
-    if (!this.socket) return;
-    this.currentPreset = preset;
-    this.socket.updatePreset(preset);
   }
 }

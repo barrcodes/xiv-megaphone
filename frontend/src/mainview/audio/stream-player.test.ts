@@ -87,7 +87,7 @@ function makeRequest(overrides?: Partial<PlaybackRequest>): PlaybackRequest {
     audioClass: "npc",
     source: "AddonTalk",
     chatType: null,
-    tts: { text: "hello" },
+    tts: { text: "hello", speechSettingsMode: "account" },
     ...overrides,
   };
 }
@@ -149,6 +149,7 @@ function makeDeps() {
   const deps: StreamPlayerDeps & {
     __ms: ReturnType<typeof createFakeMediaSource>;
     __resolveReader: (reader: ReadableStreamDefaultReader<Uint8Array>) => void;
+    __notifyAudioSettings: () => void;
   } = {
     createStream: vi.fn(() => Promise.resolve({ streamId: "s1", gain: 0.8 })),
     streamAudio: vi.fn(() => readerPromise),
@@ -159,6 +160,7 @@ function makeDeps() {
     getSpeakingRate: vi.fn(() => 1.0),
     getVolume: vi.fn(() => 0.5),
     getMuted: vi.fn(() => false),
+    getAccountId: vi.fn(() => "user-1"),
     subscribeAudioSettings: vi.fn((listener: () => void) => {
       audioSettingsListener = listener;
       return () => {
@@ -233,8 +235,11 @@ describe("StreamPlayer", () => {
 
       const result = await pb.finished;
       expect(result).toEqual({ kind: "completed" });
-      expect(deps.createStream).toHaveBeenCalledWith({ text: "hello" });
-      expect(deps.streamAudio).toHaveBeenCalledWith("s1", expect.any(AbortController));
+      expect(deps.createStream).toHaveBeenCalledWith(
+        { text: "hello", speechSettingsMode: "account" },
+        "user-1",
+      );
+      expect(deps.streamAudio).toHaveBeenCalledWith("s1", expect.any(AbortController), "user-1");
       expect(deps.__ms.__sb.appendBuffer).toHaveBeenCalled();
     });
 

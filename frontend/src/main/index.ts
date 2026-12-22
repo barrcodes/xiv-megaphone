@@ -8,7 +8,6 @@ import { getStartOnStartup, setStartOnStartup } from "./config";
 import { initializeMainI18n, translate } from "./i18n";
 import { pushConnectionChanged, registerIpcHandlers } from "./ipc";
 import { initLogger } from "./logger";
-import { bootstrap } from "./presets";
 import { TtsManager } from "./tts-manager";
 import { getNativeImage } from "./utils/resources";
 
@@ -143,7 +142,7 @@ function getTrayImage(status: ConnectionStatus) {
 
 function buildTrayMenu(status: ConnectionStatus) {
   return Menu.buildFromTemplate([
-    { label: translate("common.changePreset"), click: () => openMainWindow() },
+    { label: translate("settings.title"), click: () => openMainWindow() },
     { type: "separator" },
     {
       label: translate("settings.disconnect"),
@@ -197,22 +196,12 @@ function openMainWindow() {
 
 async function reconnect() {
   const { getPort } = await import("./config");
-  const { loadPresets, getActivePresetId } = await import("./presets");
   const port = await getPort();
-  const presets = loadPresets();
-  const activeId = getActivePresetId();
-  const active = presets.find((p) => p.id === activeId) ?? presets.find((p) => p.id === "default");
-  if (!active) {
-    console.warn("Reconnect skipped: no presets available.");
-    return;
-  }
-  ttsManager?.connect({ port, preset: active });
+  ttsManager?.connect({ port });
 }
 
 app.whenReady().then(async () => {
   await initializeMainI18n();
-  bootstrap();
-
   initLogger(getWindow);
   console.log("xiv-megaphone started");
 
@@ -226,7 +215,7 @@ app.whenReady().then(async () => {
 
   mainWindow?.on("ready-to-show", () => {
     createTray();
-    manager.setWebContents(mainWindow?.webContents);
+    if (mainWindow) manager.setWebContents(mainWindow.webContents);
   });
 });
 

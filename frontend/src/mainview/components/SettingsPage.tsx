@@ -58,21 +58,21 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="p-6 max-w-2xl mx-auto space-y-6 animate-fade-in-up">
+    <div className="mx-auto max-w-5xl space-y-6 p-4 animate-fade-in-up motion-reduce:animate-none sm:p-6">
       <div>
         <h1 className="font-display text-2xl font-bold text-foreground">{t("settings.title")}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("settings.description")}</p>
       </div>
 
-      <Card className="animate-fade-in-up" style={{ animationDelay: "0.05s" }}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
             <Rocket className="size-4 text-primary" />
             {t("settings.application")}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <Label className="text-sm font-medium">{t("common.language")}</Label>
               <p className="text-xs text-muted-foreground mt-0.5">
@@ -84,7 +84,7 @@ export function SettingsPage() {
 
           <Separator className="bg-border/40" />
 
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <Label htmlFor="startup-toggle" className="text-sm font-medium cursor-pointer">
                 {t("settings.launchOnStartup")}
@@ -102,7 +102,7 @@ export function SettingsPage() {
 
           <Separator className="bg-border/40" />
 
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <Label htmlFor="port-input" className="text-sm font-medium">
                 {t("settings.connectionPort")}
@@ -111,7 +111,7 @@ export function SettingsPage() {
                 {t("settings.connectionPortDescription")}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Input
                 id="port-input"
                 type="number"
@@ -135,15 +135,15 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
-      <Card className="animate-fade-in-up" style={{ animationDelay: "0.1s" }}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
             <Wifi className="size-4 text-primary" />
             {t("settings.connection")}
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium">
                 {connectionStatus === "connected"
@@ -177,15 +177,15 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
-      <Card className="animate-fade-in-up" style={{ animationDelay: "0.15s" }}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
             <LogOut className="size-4 text-destructive" />
             {t("settings.account")}
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium">{t("settings.signOut")}</p>
               <p className="text-xs text-muted-foreground mt-0.5">

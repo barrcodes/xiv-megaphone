@@ -45,21 +45,22 @@ Open TextToTalk settings, go to **Voices** and select **Megaphone** from the pro
 
 ### 3. Talk to an NPC
 
-Leave Megaphone running and start an unvoiced conversation. The default preset picks voices by race and gender, with assignments for beast tribes and some named NPCs.
+Leave Megaphone running and start an unvoiced conversation. Megaphone picks voices by race and gender, with assignments for beast tribes and some named NPCs.
 
 ## Make it your own
 
-### Voices
+Open **Speech Settings** and select **Voice Changes** to give a character a
+different voice. Try a preview before deciding what suits them.
 
-Create a preset to give individual characters a different voice. Here I've given Alphinaud the voice of a Lalafell.
+![Voice Changes tab with character voice assignments and preview buttons](screenshots/megaphone-voice-override.png)
 
-![Custom voice assignment for Alphinaud](screenshots/megaphone-voice-override.png)
+Use the **Lexicon** to teach Megaphone how to pronounce unfamiliar words or
+names, like your Warrior of Light's name.
 
-### Pronunciation
+![Lexicon tab with custom pronunciation entries](screenshots/megaphone-lexicon.png)
 
-Use the lexicon to teach Megaphone how to pronounce your Warrior of Light's name. You can even have NPCs call you by a nickname.
-
-![Custom pronunciation entries in the lexicon](screenshots/megaphone-lexicon.png)
+You can also adjust the speaking rate under **General**. Your speech settings
+follow your account across computers.
 
 ### Volume
 

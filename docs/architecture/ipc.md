@@ -6,12 +6,7 @@ The preload script (`src/preload/index.ts`) exposes typed methods via `contextBr
 
 | Method | Args | Returns | Description |
 |--------|------|---------|-------------|
-| `getPresets` | — | `Preset[]` | List all saved presets |
-| `getPreset` | `id: string` | `Preset \| null` | Get a single preset |
-| `savePreset` | `preset: Preset` | `void` | Create or update a preset |
-| `deletePreset` | `id: string` | `void` | Delete a preset |
-| `getActivePreset` | — | `string` | Get active preset ID |
-| `setActivePreset` | `id: string` | `void` | Set active preset |
+| `readLegacySpeechSettings` | — | `LegacySpeechSettings` | Read the selected legacy preset for automatic import |
 | `getPort` | — | `number` | Get WebSocket port |
 | `setPort` | `port: number` | `void` | Set WebSocket port |
 | `getStartOnStartup` | — | `boolean` | Get auto-start setting |
@@ -24,11 +19,14 @@ The preload script (`src/preload/index.ts`) exposes typed methods via `contextBr
 | `openExternal` | `url: string` | `void` | Open URL in system browser |
 | `onCheckoutComplete` | — | `void` | Notify main of checkout completion |
 
+The renderer uses this import channel only when the account has no saved
+settings. The application reads and saves current account settings over HTTP.
+See [automatic import](../frontend/speech-settings.md).
+
 ## Main → Renderer (push events)
 
 | Event | Payload | Description |
 |-------|---------|-------------|
-| `onPresetsChanged` | — | Presets were modified on disk |
 | `onConnectionChanged` | `ConnectionStatus` | Connection state changed |
 | `onLogLine` | `LogLine` | New log entry |
 | `createStream` | `PlaybackRequest` | TTS stream request with audio class and metadata |

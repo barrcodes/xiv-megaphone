@@ -15,6 +15,7 @@ AI-powered Text-to-Speech for Final Fantasy XIV. Electron + React desktop app.
 
 - [component-tree](frontend/component-tree.md) — React component hierarchy, routing, pages
 - [state-management](frontend/state-management.md) — Zustand, React Query, React Hook Form
+- [speech-settings](frontend/speech-settings.md) — Account sync and automatic migration from local presets
 - [i18n](frontend/i18n.md) — UI locale resolution, persistence, IPC, and supported languages
 - [auth](frontend/auth.md) — Authentication flow, deep links, and policy gating
 

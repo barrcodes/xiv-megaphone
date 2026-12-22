@@ -1,18 +1,23 @@
 import { create } from "zustand";
 import { DEFAULT_PORT } from "../shared/defaults";
-import type { ConnectionStatus, LogLine, Preset } from "../shared/types";
+import type { ConnectionStatus, LogLine, SpeechSettingsDocument } from "../shared/types";
 
 interface AppStore {
-  presets: Preset[];
-  activePresetId: string;
+  speechSettings: SpeechSettingsDocument | null;
+  speechSettingsAccountId: string | null;
+  speechSettingsLoadedAccountId: string | null;
+  speechSettingsLoadErrorAccountId: string | null;
   connectionStatus: ConnectionStatus;
   port: number;
   startOnStartup: boolean;
   logs: LogLine[];
   volume: number;
   muted: boolean;
-  setPresets: (presets: Preset[]) => void;
-  setActivePresetId: (id: string) => void;
+  setSpeechSettings: (accountId: string, settings: SpeechSettingsDocument) => void;
+  beginSpeechSettingsLoad: (accountId: string) => void;
+  markSpeechSettingsLoaded: (accountId: string) => void;
+  setSpeechSettingsLoadError: (accountId: string | null) => void;
+  clearSpeechSettings: () => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   setPort: (port: number) => void;
   setStartOnStartup: (enabled: boolean) => void;
@@ -22,16 +27,58 @@ interface AppStore {
 }
 
 export const useStore = create<AppStore>((set) => ({
-  presets: [],
-  activePresetId: "default",
+  speechSettings: null,
+  speechSettingsAccountId: null,
+  speechSettingsLoadedAccountId: null,
+  speechSettingsLoadErrorAccountId: null,
   connectionStatus: "disconnected",
   port: DEFAULT_PORT,
   startOnStartup: false,
   logs: [],
   volume: 1.0,
   muted: false,
-  setPresets: (presets) => set({ presets }),
-  setActivePresetId: (activePresetId) => set({ activePresetId }),
+  setSpeechSettings: (accountId, speechSettings) =>
+    set((state) => {
+      if (state.speechSettingsAccountId !== accountId) return state;
+      const currentRevision = state.speechSettings?.revision;
+      if (
+        currentRevision !== undefined &&
+        currentRevision !== null &&
+        (speechSettings.revision === null || speechSettings.revision < currentRevision)
+      ) {
+        return state;
+      }
+      return { speechSettings: { ...speechSettings }, speechSettingsAccountId: accountId };
+    }),
+  beginSpeechSettingsLoad: (accountId) =>
+    set((state) =>
+      state.speechSettingsAccountId === accountId
+        ? state
+        : {
+            speechSettings: null,
+            speechSettingsAccountId: accountId,
+            speechSettingsLoadedAccountId: null,
+            speechSettingsLoadErrorAccountId: null,
+          },
+    ),
+  markSpeechSettingsLoaded: (accountId) =>
+    set((state) =>
+      state.speechSettingsAccountId === accountId
+        ? { speechSettingsLoadedAccountId: accountId }
+        : state,
+    ),
+  setSpeechSettingsLoadError: (accountId) =>
+    set((state) => ({
+      speechSettingsLoadErrorAccountId:
+        accountId !== null && state.speechSettingsAccountId === accountId ? accountId : null,
+    })),
+  clearSpeechSettings: () =>
+    set({
+      speechSettings: null,
+      speechSettingsAccountId: null,
+      speechSettingsLoadedAccountId: null,
+      speechSettingsLoadErrorAccountId: null,
+    }),
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   setPort: (port) => set({ port }),
   setStartOnStartup: (startOnStartup) => set({ startOnStartup }),

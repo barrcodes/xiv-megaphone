@@ -8,8 +8,9 @@ Three tools manage different kinds of state:
 
 ```typescript
 interface AppStore {
-  presets: Preset[]
-  activePresetId: string
+  speechSettings: SpeechSettingsDocument | null
+  speechSettingsAccountId: string | null
+  volume: number
   connectionStatus: ConnectionStatus  // "disconnected" | "connecting" | "connected"
   port: number
   startOnStartup: boolean
@@ -17,7 +18,10 @@ interface AppStore {
 }
 ```
 
-Setters are available for each field. The store is initialized in `App.tsx` via `useEffect` calling IPC methods (`getPresets`, `getActivePreset`, etc.). IPC listeners in `src/lib/ipc.ts` update the store reactively when the main process pushes changes.
+The layout initializes device settings and connection state via IPC. IPC
+listeners update the store when the main process reports changes. The layout
+also caches the signed-in account's saved speech settings for the editor and
+audio player.
 
 UI localization is not stored in Zustand. The main process owns the effective `I18nState`; the renderer initializes i18next from `getI18nState`, and `LanguageSelector` changes i18next directly before persisting through `app:set-language`. See [Internationalization](i18n.md).
 
@@ -33,9 +37,7 @@ Queries for remote application data:
 
 ## React Hook Form (Form State)
 
-Used in `PresetForm` for preset editing:
-- **GeneralTab**: Name, speaking rate (0.5x – 1.5x)
-- **VoiceOverridesTab**: Dynamic list via `useFieldArray`
-- **LexiconTab**: Dynamic list via `useFieldArray`
-
-Zod schemas validate form data before submission.
+The Speech Settings editor keeps a local draft for speaking rate (0.5×–2×),
+voice changes, and lexicon. A saved revision is separate from the draft so a
+background fetch or a concurrent update cannot discard unsaved edits. See
+[Speech Settings](speech-settings.md).

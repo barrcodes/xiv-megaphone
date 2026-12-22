@@ -1,14 +1,29 @@
 import { SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import { env } from "../shared/env";
 import type { CreateStreamRequest } from "../shared/models";
+import type { SpeechSettingsDocument, SpeechSettingsDraft } from "../shared/types";
 import { supabase } from "./lib/supabase";
 import { context, propagation, tracer } from "./telemetry";
 
-export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+export class AccountSessionChangedError extends Error {
+  constructor() {
+    super("The signed-in account changed while the request was starting");
+    this.name = "AccountSessionChangedError";
+  }
+}
+
+export async function authFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  expectedUserId?: string,
+) {
   const {
     data: { session },
   } = await supabase.auth.getSession();
 
+  if (expectedUserId && session?.user.id !== expectedUserId) {
+    throw new AccountSessionChangedError();
+  }
   const headers = new Headers(init.headers);
 
   if (session?.access_token) {
@@ -27,12 +42,78 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
   });
 }
 
+export class SpeechSettingsConflictError extends Error {
+  constructor() {
+    super("Speech settings changed on another device");
+    this.name = "SpeechSettingsConflictError";
+  }
+}
+
+export async function getSpeechSettings(accountId: string): Promise<SpeechSettingsDocument> {
+  const res = await authFetch(`${env.VITE_BACKEND_URL}/me/speech-settings`, {}, accountId);
+  if (!res.ok) throw new Error(`Failed to fetch speech settings: ${res.status}`);
+  return res.json();
+}
+
+export async function getSpeechVoices(accountId: string): Promise<string[]> {
+  const res = await authFetch(`${env.VITE_BACKEND_URL}/tts/voices`, {}, accountId);
+  if (!res.ok) throw new Error(`Failed to fetch speech voices: ${res.status}`);
+  const body: unknown = await res.json();
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("voices" in body) ||
+    !Array.isArray(body.voices) ||
+    !body.voices.every((voice) => typeof voice === "string")
+  ) {
+    throw new Error("Invalid speech voices response");
+  }
+  return body.voices;
+}
+
+export async function getSpeechVoiceSample(
+  voice: string,
+  accountId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const res = await authFetch(
+    `${env.VITE_BACKEND_URL}/tts/voices/sample?voice=${encodeURIComponent(voice)}`,
+    { signal },
+    accountId,
+  );
+  if (!res.ok) throw new Error(`Failed to fetch voice sample: ${res.status}`);
+  return res.blob();
+}
+
+export async function patchSpeechSettings(
+  draft: SpeechSettingsDraft,
+  revision: number | null,
+  accountId: string,
+  legacyImport = false,
+): Promise<SpeechSettingsDocument> {
+  const res = await authFetch(
+    `${env.VITE_BACKEND_URL}/me/speech-settings`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...draft, revision, ...(legacyImport ? { legacyImport: true } : {}) }),
+    },
+    accountId,
+  );
+  if (res.status === 409) throw new SpeechSettingsConflictError();
+  if (!res.ok) throw new Error(`Failed to save speech settings: ${res.status}`);
+  return res.json();
+}
+
 interface CreateStreamResponse {
   streamId: string;
   gain: number;
 }
 
-export const createStream = async (request: CreateStreamRequest): Promise<CreateStreamResponse> => {
+export const createStream = async (
+  request: CreateStreamRequest,
+  accountId: string,
+): Promise<CreateStreamResponse> => {
   return tracer.startActiveSpan("POST /tts/stream", { kind: SpanKind.CLIENT }, async (span) => {
     span.setAttributes({
       "tts.provider": "inworld",
@@ -42,11 +123,15 @@ export const createStream = async (request: CreateStreamRequest): Promise<Create
       "server.address": new URL(env.VITE_BACKEND_URL).hostname,
     });
     try {
-      const res = await authFetch(`${env.VITE_BACKEND_URL}/tts/stream`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-      });
+      const res = await authFetch(
+        `${env.VITE_BACKEND_URL}/tts/stream`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request),
+        },
+        accountId,
+      );
 
       span.setAttribute("http.response.status_code", res.status);
 
@@ -72,7 +157,11 @@ export const createStream = async (request: CreateStreamRequest): Promise<Create
   });
 };
 
-export async function streamAudio(streamId: string, abortController: AbortController) {
+export async function streamAudio(
+  streamId: string,
+  abortController: AbortController,
+  accountId: string,
+) {
   return tracer.startActiveSpan(
     "GET /tts/stream/:streamId",
     { kind: SpanKind.CLIENT },
@@ -85,9 +174,13 @@ export async function streamAudio(streamId: string, abortController: AbortContro
         "tts.stream_id": streamId,
       });
       try {
-        const res = await authFetch(`${env.VITE_BACKEND_URL}/tts/stream/${streamId}`, {
-          signal: abortController.signal,
-        });
+        const res = await authFetch(
+          `${env.VITE_BACKEND_URL}/tts/stream/${streamId}`,
+          {
+            signal: abortController.signal,
+          },
+          accountId,
+        );
 
         span.setAttribute("http.response.status_code", res.status);
 

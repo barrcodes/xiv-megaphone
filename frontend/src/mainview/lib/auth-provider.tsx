@@ -17,6 +17,7 @@ type AuthContextValue = {
   session: Session | null;
   user: User | null;
   loading: boolean;
+  policiesAccepted: boolean | null;
   signOut: () => Promise<void>;
 };
 
@@ -26,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const lastAuthState = useRef<boolean | null>(null);
+  const activeUserId = useRef<string | null>(null);
   const [policiesAccepted, setPoliciesAccepted] = useState<boolean | null>(null);
 
   const checkPolicies = useCallback(async () => {
@@ -35,7 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!currentSession) return;
     try {
       const accepted = await checkPolicyStatus();
-      setPoliciesAccepted(accepted);
+      if (activeUserId.current === currentSession.user.id) setPoliciesAccepted(accepted);
     } catch (err) {
       console.error("Failed to check policy acceptance:", err);
     }
@@ -53,8 +55,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!alive) return;
       const session = normalizeSession(nextSession);
       const authenticated = session != null;
+      const nextUserId = session?.user.id ?? null;
+      if (activeUserId.current !== nextUserId) setPoliciesAccepted(null);
+      activeUserId.current = nextUserId;
       setSession(session);
       setLoading(false);
+      if (!authenticated) setPoliciesAccepted(null);
       if (lastAuthState.current !== authenticated) {
         lastAuthState.current = authenticated;
         window.electronAPI.setAuthState(authenticated);
@@ -91,12 +97,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session,
       user: session?.user ?? null,
       loading,
+      policiesAccepted,
       signOut: async () => {
         await supabase.auth.signOut();
         setPoliciesAccepted(null);
       },
     }),
-    [session, loading],
+    [session, loading, policiesAccepted],
   );
 
   return (

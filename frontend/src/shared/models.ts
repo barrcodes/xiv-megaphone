@@ -13,4 +13,5 @@ export interface CreateStreamRequest {
   race?: string;
   voiceOverrides?: Record<string, string>;
   volume?: number;
+  speechSettingsMode: "account";
 }

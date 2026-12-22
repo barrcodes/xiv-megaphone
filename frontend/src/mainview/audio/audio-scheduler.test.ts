@@ -15,7 +15,7 @@ function makeRequest(overrides: Partial<PlaybackRequest> = {}): PlaybackRequest 
     audioClass: "chat",
     source: "Chat",
     chatType: null,
-    tts: { text: "hello", voiceOverrides: {} },
+    tts: { text: "hello", voiceOverrides: {}, speechSettingsMode: "account" },
     ...overrides,
   };
 }
@@ -58,7 +58,7 @@ class FakePlayer implements IPlayer {
     this.currentPlayback?.resolve({ kind: "cancelled" });
     this.currentRequest = request;
     this.cancelled = false;
-    let resolve = (_result: StreamPlayerResult) => {
+    let resolve: (result: StreamPlayerResult) => void = (_result) => {
       throw new Error("fake playback resolver was not initialized");
     };
     const finished = new Promise<StreamPlayerResult>((r) => {
@@ -268,15 +268,15 @@ describe("AudioScheduler", () => {
       const { scheduler, chatPlayer } = makeScheduler();
       const req1 = makeRequest({
         audioClass: "chat",
-        tts: { text: "first", voiceOverrides: {} },
+        tts: { text: "first", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req2 = makeRequest({
         audioClass: "chat",
-        tts: { text: "second", voiceOverrides: {} },
+        tts: { text: "second", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req3 = makeRequest({
         audioClass: "chat",
-        tts: { text: "third", voiceOverrides: {} },
+        tts: { text: "third", voiceOverrides: {}, speechSettingsMode: "account" },
       });
 
       scheduler.enqueue(req1);
@@ -296,23 +296,23 @@ describe("AudioScheduler", () => {
       const { scheduler, chatPlayer } = makeScheduler();
       const req1 = makeRequest({
         audioClass: "chat",
-        tts: { text: "first", voiceOverrides: {} },
+        tts: { text: "first", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req2 = makeRequest({
         audioClass: "chat",
-        tts: { text: "second", voiceOverrides: {} },
+        tts: { text: "second", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req3 = makeRequest({
         audioClass: "chat",
-        tts: { text: "third", voiceOverrides: {} },
+        tts: { text: "third", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req4 = makeRequest({
         audioClass: "chat",
-        tts: { text: "fourth", voiceOverrides: {} },
+        tts: { text: "fourth", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req5 = makeRequest({
         audioClass: "chat",
-        tts: { text: "fifth", voiceOverrides: {} },
+        tts: { text: "fifth", voiceOverrides: {}, speechSettingsMode: "account" },
       });
 
       scheduler.enqueue(req1);
@@ -333,11 +333,11 @@ describe("AudioScheduler", () => {
       const { scheduler, chatPlayer, advanceTime } = makeScheduler();
       const req1 = makeRequest({
         audioClass: "chat",
-        tts: { text: "fresh", voiceOverrides: {} },
+        tts: { text: "fresh", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req2 = makeRequest({
         audioClass: "chat",
-        tts: { text: "stale", voiceOverrides: {} },
+        tts: { text: "stale", voiceOverrides: {}, speechSettingsMode: "account" },
       });
 
       scheduler.enqueue(req1);
@@ -380,11 +380,11 @@ describe("AudioScheduler", () => {
       const { scheduler, chatPlayer } = makeScheduler();
       const chat1 = makeRequest({
         audioClass: "chat",
-        tts: { text: "interrupted", voiceOverrides: {} },
+        tts: { text: "interrupted", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const chat2 = makeRequest({
         audioClass: "chat",
-        tts: { text: "queued", voiceOverrides: {} },
+        tts: { text: "queued", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const npcReq = makeRequest({ audioClass: "npc" });
 
@@ -623,19 +623,19 @@ describe("AudioScheduler", () => {
       const { scheduler, flavorPlayers } = makeScheduler();
       const req1 = makeRequest({
         audioClass: "flavor",
-        tts: { text: "a", voiceOverrides: {} },
+        tts: { text: "a", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req2 = makeRequest({
         audioClass: "flavor",
-        tts: { text: "b", voiceOverrides: {} },
+        tts: { text: "b", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req3 = makeRequest({
         audioClass: "flavor",
-        tts: { text: "c", voiceOverrides: {} },
+        tts: { text: "c", voiceOverrides: {}, speechSettingsMode: "account" },
       });
       const req4 = makeRequest({
         audioClass: "flavor",
-        tts: { text: "d", voiceOverrides: {} },
+        tts: { text: "d", voiceOverrides: {}, speechSettingsMode: "account" },
       });
 
       scheduler.enqueue(req1);

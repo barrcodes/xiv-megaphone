@@ -1,16 +1,15 @@
-import type { ConnectionStatus, Preset } from "shared/types";
+import type { ConnectionStatus, LegacySpeechSettings } from "shared/types";
 import { useStore } from "../store";
 
 const api = window.electronAPI;
 
 export const authCallback = (
-  cb: (tokens: { access_token: string; refresh_token: string }) => void,
+  cb: (
+    data: { code: string } | { access_token: string; refresh_token: string; type?: string },
+  ) => void,
 ) => api.authCallback(cb);
-export const getPresets = (): Promise<Preset[]> => api.getPresets();
-export const savePreset = (p: Preset): Promise<void> => api.savePreset(p);
-export const deletePreset = (id: string): Promise<void> => api.deletePreset(id);
-export const setActivePreset = (id: string): Promise<void> => api.setActivePreset(id);
-export const getActivePreset = (): Promise<string> => api.getActivePreset();
+export const readLegacySpeechSettings = (): Promise<LegacySpeechSettings> =>
+  api.readLegacySpeechSettings();
 export const getConnectionState = (): Promise<{ status: ConnectionStatus }> =>
   api.getConnectionState();
 export const reconnect = (): Promise<void> => api.reconnect();
@@ -29,10 +28,5 @@ export const setModel = (model: string): Promise<void> => api.setModel(model);
 export const getUseLocalBackend = (): Promise<{ enabled: boolean }> => api.getUseLocalBackend();
 export const setUseLocalBackend = (en: boolean): Promise<void> => api.setUseLocalBackend(en);
 
-api.onPresetsChanged(async (localPresets) => {
-  useStore.getState().setPresets(localPresets);
-  const activePresetId = await getActivePreset();
-  useStore.getState().setActivePresetId(activePresetId);
-});
 api.onConnectionChanged((status) => useStore.getState().setConnectionStatus(status));
 api.onLogLine((line) => useStore.getState().appendLog(line));

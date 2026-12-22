@@ -1,65 +1,94 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { Outlet } from "react-router-dom";
-import {
-  getActivePreset,
-  getConnectionState,
-  getPort,
-  getPresets,
-  getStartOnStartup,
-  getVolume,
-} from "@/lib/ipc";
+import { useEffect, useRef } from "react";
+import { Outlet, useLocation } from "react-router-dom";
+import { useAuth } from "@/lib/auth-provider";
+import { getConnectionState, getPort, getStartOnStartup, getVolume } from "@/lib/ipc";
 import { queryClient } from "@/lib/query-client";
 import { AudioPlayer } from "../audio/audio-player";
 import { useRefreshBalanceOnStream } from "../queries/useRefreshBalanceOnStream";
+import { refreshSpeechSettings } from "../speech-settings";
 import { useStore } from "../store";
 import { initTelemetry } from "../telemetry";
 import { Sidebar } from "./Sidebar";
+import { SpeechSettingsEditor } from "./SpeechSettingsEditor";
 import { TooltipProvider } from "./ui/tooltip";
 
 export const App: React.FC = () => {
   const {
-    setPresets,
-    setActivePresetId,
+    setSpeechSettings,
+    clearSpeechSettings,
     setConnectionStatus,
     setPort,
     setStartOnStartup,
     setVolume,
   } = useStore();
+  const { user, policiesAccepted } = useAuth();
+  const location = useLocation();
+  const showSpeechSettings = location.pathname === "/";
+  const speechRequestId = useRef(0);
+  const speechRefreshId = useRef(0);
 
   useRefreshBalanceOnStream();
 
   useEffect(() => {
     initTelemetry();
-    Promise.all([
-      getPresets(),
-      getActivePreset(),
-      getConnectionState(),
-      getPort(),
-      getStartOnStartup(),
-      getVolume(),
-    ])
-      .then(
-        ([
-          localPresets,
-          activePresetId,
-          connectionState,
-          portResult,
-          startupResult,
-          volumeResult,
-        ]) => {
-          setPresets(localPresets);
-          setActivePresetId(activePresetId);
-          setConnectionStatus(connectionState.status);
-          setPort(portResult.port);
-          setStartOnStartup(startupResult.enabled);
-          setVolume(volumeResult.volume);
-        },
-      )
+    Promise.all([getConnectionState(), getPort(), getStartOnStartup(), getVolume()])
+      .then(([connectionState, portResult, startupResult, volumeResult]) => {
+        setConnectionStatus(connectionState.status);
+        setPort(portResult.port);
+        setStartOnStartup(startupResult.enabled);
+        setVolume(volumeResult.volume);
+      })
       .catch((error: unknown) => {
         console.error("Failed to initialize app settings:", error);
       });
-  }, [setPresets, setActivePresetId, setConnectionStatus, setPort, setStartOnStartup, setVolume]);
+  }, [setConnectionStatus, setPort, setStartOnStartup, setVolume]);
+
+  useEffect(() => {
+    const accountId = user?.id;
+    const requestId = ++speechRequestId.current;
+    if (accountId) useStore.getState().beginSpeechSettingsLoad(accountId);
+    if (useStore.getState().speechSettingsAccountId !== accountId) clearSpeechSettings();
+    if (!accountId || policiesAccepted !== true) {
+      return;
+    }
+    let alive = true;
+    const refresh = () => {
+      const refreshId = ++speechRefreshId.current;
+      void refreshSpeechSettings(
+        accountId,
+        () =>
+          alive && requestId === speechRequestId.current && refreshId === speechRefreshId.current,
+      )
+        .then((settings) => {
+          if (
+            alive &&
+            requestId === speechRequestId.current &&
+            refreshId === speechRefreshId.current
+          ) {
+            setSpeechSettings(accountId, settings);
+            useStore.getState().setSpeechSettingsLoadError(null);
+            useStore.getState().markSpeechSettingsLoaded(accountId);
+          }
+        })
+        .catch((error: unknown) => {
+          console.error("Failed to refresh speech settings:", error);
+          if (
+            alive &&
+            requestId === speechRequestId.current &&
+            refreshId === speechRefreshId.current
+          ) {
+            useStore.getState().setSpeechSettingsLoadError(accountId);
+          }
+        });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [user?.id, policiesAccepted, clearSpeechSettings, setSpeechSettings]);
 
   return (
     <TooltipProvider>
@@ -68,7 +97,10 @@ export const App: React.FC = () => {
           <AudioPlayer />
           <Sidebar />
           <div className="flex-1 overflow-y-auto">
-            <Outlet />
+            <div className={showSpeechSettings ? "" : "hidden"}>
+              <SpeechSettingsEditor active={showSpeechSettings} />
+            </div>
+            {!showSpeechSettings && <Outlet />}
           </div>
         </div>
       </QueryClientProvider>

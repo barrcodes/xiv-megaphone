@@ -1,71 +1,106 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { app } from "electron";
-import type { Preset } from "../shared/types";
+import type { LegacySpeechSettings, SpeechSettingsDraft } from "../shared/types";
 
 const presetsDir = join(app.getPath("userData"), "presets");
 const activeFile = join(app.getPath("userData"), "active.json");
 
-export const DEFAULT_PRESET: Preset = {
-  id: "default",
-  name: "Default",
+const DEFAULT_SPEECH_SETTINGS: SpeechSettingsDraft = {
   speakingRate: 1.25,
   voiceOverrides: {},
+  lexicon: [],
 };
 
-export function bootstrap() {
-  mkdirSync(presetsDir, { recursive: true });
-
-  if (!existsSync(activeFile)) {
-    writeFileSync(activeFile, JSON.stringify({ activePresetId: "default" }, null, 2));
+/** Read only the selected legacy preset for one-time account import. Never creates or edits files. */
+export function readSelectedLegacySpeechSettings(): LegacySpeechSettings {
+  try {
+    if (!existsSync(activeFile)) {
+      return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+    }
+    const active: unknown = JSON.parse(readFileSync(activeFile, "utf-8"));
+    if (
+      typeof active !== "object" ||
+      active === null ||
+      !("activePresetId" in active) ||
+      typeof active.activePresetId !== "string"
+    ) {
+      return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+    }
+    return readLegacyPreset(active.activePresetId);
+  } catch {
+    return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
   }
 }
 
-export function loadPresets(): Preset[] {
-  const files = readdirSync(presetsDir).filter((f) => f.endsWith(".json"));
-  const filePresets = files.map(
-    (f) => JSON.parse(readFileSync(join(presetsDir, f), "utf-8")) as Preset,
-  );
-  const hasDefault = filePresets.some((p) => p.id === "default");
-  if (!hasDefault) {
-    return [DEFAULT_PRESET, ...filePresets];
+function readLegacyPreset(activePresetId: string): LegacySpeechSettings {
+  try {
+    if (
+      activePresetId.includes("/") ||
+      activePresetId.includes("\\") ||
+      activePresetId.includes("..")
+    ) {
+      return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+    }
+    const path = join(presetsDir, `${activePresetId}.json`);
+    if (!existsSync(path)) {
+      return {
+        kind: activePresetId === "default" ? "default" : "unavailable",
+        settings: DEFAULT_SPEECH_SETTINGS,
+      };
+    }
+    const preset: unknown = JSON.parse(readFileSync(path, "utf-8"));
+    if (
+      typeof preset !== "object" ||
+      preset === null ||
+      !("speakingRate" in preset) ||
+      typeof preset.speakingRate !== "number" ||
+      !Number.isFinite(preset.speakingRate) ||
+      !("voiceOverrides" in preset) ||
+      typeof preset.voiceOverrides !== "object" ||
+      preset.voiceOverrides === null ||
+      Array.isArray(preset.voiceOverrides)
+    ) {
+      return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+    }
+
+    const voiceEntries: Array<[string, string]> = [];
+    for (const [key, value] of Object.entries(preset.voiceOverrides)) {
+      if (typeof value !== "string")
+        return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+      voiceEntries.push([key, value]);
+    }
+    const voiceOverrides = Object.fromEntries(voiceEntries);
+    const hasLexicon = "lexicon" in preset;
+    if (
+      hasLexicon &&
+      (typeof preset.lexicon !== "object" ||
+        preset.lexicon === null ||
+        Array.isArray(preset.lexicon))
+    ) {
+      return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+    }
+    const legacyLexicon: unknown = hasLexicon ? preset.lexicon : {};
+    if (Array.isArray(legacyLexicon)) {
+      return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+    }
+    const lexicon: SpeechSettingsDraft["lexicon"] = [];
+    for (const [term, pronunciation] of Object.entries(legacyLexicon as Record<string, unknown>)) {
+      if (typeof pronunciation !== "string") {
+        return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
+      }
+      lexicon.push({ term, pronunciation });
+    }
+    const settings = { speakingRate: preset.speakingRate, voiceOverrides, lexicon };
+    if (
+      settings.speakingRate === DEFAULT_SPEECH_SETTINGS.speakingRate &&
+      Object.keys(voiceOverrides).length === 0 &&
+      lexicon.length === 0
+    ) {
+      return { kind: "default", settings: DEFAULT_SPEECH_SETTINGS };
+    }
+    return { kind: "custom", settings };
+  } catch {
+    return { kind: "unavailable", settings: DEFAULT_SPEECH_SETTINGS };
   }
-  return filePresets;
-}
-
-export function savePreset(preset: Preset): void {
-  writeFileSync(join(presetsDir, `${preset.id}.json`), JSON.stringify(preset, null, 2));
-}
-
-export function deletePreset(id: string): void {
-  const path = join(presetsDir, `${id}.json`);
-  if (!existsSync(path)) return;
-
-  const preset = JSON.parse(readFileSync(path, "utf-8")) as Preset;
-  if (preset.id === "default") return;
-
-  unlinkSync(path);
-
-  if (getActivePresetId() === id) {
-    setActivePresetId("default");
-  }
-}
-
-export function getActivePresetId(): string {
-  if (!existsSync(activeFile)) return "default";
-  const data = JSON.parse(readFileSync(activeFile, "utf-8")) as {
-    activePresetId: string;
-  };
-  return data.activePresetId;
-}
-
-export function setActivePresetId(id: string): void {
-  writeFileSync(activeFile, JSON.stringify({ activePresetId: id }, null, 2));
 }

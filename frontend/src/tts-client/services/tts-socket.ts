@@ -1,14 +1,12 @@
 import type { WebContents } from "electron";
 import type WebSocket from "ws";
 import { type AudioClass, type PlaybackRequest, XivChatType } from "../../shared/playback";
-import type { Preset } from "../../shared/types";
 import type { IpcMessage } from "../models/IpcMessage";
 import { PlaybackIpc } from "./playback-ipc";
 import { SocketManager } from "./socket";
 
 export interface TtsSocketOptions {
   port: number;
-  preset: Preset;
   webContents: WebContents;
   onConnected?: () => void;
   onDisconnected?: () => void;
@@ -49,20 +47,14 @@ function normalizeCharacterMetadata(value: string | null | undefined): string | 
 }
 
 export class TtsSocket extends SocketManager {
-  private preset: Preset;
   private player: PlaybackIpc;
 
   constructor(options: TtsSocketOptions) {
     super(`ws://localhost:${options.port}/Messages`);
-    this.preset = options.preset;
     this.player = new PlaybackIpc(options.webContents);
 
     this.onOpen = options.onConnected ?? null;
     this.onClose = options.onDisconnected ?? null;
-  }
-
-  updatePreset(preset: Preset): void {
-    this.preset = preset;
   }
 
   protected _onOpen(): void {
@@ -115,13 +107,6 @@ export class TtsSocket extends SocketManager {
       return;
     }
 
-    let text = message.Payload;
-    if (this.preset.lexicon) {
-      for (const [word, replacement] of Object.entries(this.preset.lexicon)) {
-        text = text.replaceAll(word, replacement);
-      }
-    }
-
     const request: PlaybackRequest = {
       id: nextRequestId(),
       receivedAt: Date.now(),
@@ -129,7 +114,7 @@ export class TtsSocket extends SocketManager {
       source: message.Source,
       chatType: message.ChatType,
       tts: {
-        text,
+        text: message.Payload,
         speaker: message.Speaker?.toLowerCase(),
         source: message.Source,
         audioClass,
@@ -140,7 +125,7 @@ export class TtsSocket extends SocketManager {
         modelCharaId: message.ModelCharaId ?? undefined,
         gender: normalizeCharacterMetadata(message.Gender ?? message.Voice?.Name),
         race: normalizeCharacterMetadata(message.Race),
-        voiceOverrides: this.preset.voiceOverrides,
+        speechSettingsMode: "account",
         volume: message.Volume ?? 1,
       },
     };

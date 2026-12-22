@@ -24,7 +24,7 @@ Renderer (AudioPlayer)
 
 1. **FFXIV plugin** sends `IpcMessage` with type `"Say"` (dialogue line), `"Cancel"` (stop NPC playback), or `"Event"` (session lifecycle) over WebSocket
 2. **Main process** `TtsSocket` receives the message:
-   - `"Say"` → classifies game-world speech (`AddonTalk`, `AddonBattleTalk`, and `ChatType.NPCDialogue`/`NPCDialogueAnnouncements`) as `npc`; other `Chat` messages as `chat`; unsupported sources are dropped. It applies lexicon replacements to `Payload`, preserves `RawPayload` for cache identity, and forwards a `PlaybackRequest` via `PlaybackIpc.createStream()`. The IPC `Language` value is preserved in the TTS request.
+   - `"Say"` → classifies game-world speech (`AddonTalk`, `AddonBattleTalk`, and `ChatType.NPCDialogue`/`NPCDialogueAnnouncements`) as `npc`; other `Chat` messages as `chat`; unsupported sources are dropped. It preserves `Payload` and `RawPayload` and forwards a `PlaybackRequest` via `PlaybackIpc.createStream()`. The IPC `Language` value is preserved in the TTS request.
    - `"Cancel"` → sends `CancelScopePayload` with `{ scope: "npc" }` via `PlaybackIpc.cancel()`; plugin cancellation never stops chat or flavor
     - `"Event"` → validates and forwards via `PlaybackIpc.sendDialogueEvent()`; the renderer uses `EventType` (`NpcDialogueSessionStarted` or `NpcDialogueSessionEnded`) as the session lifecycle discriminator and does not infer lifecycle from numeric `EventReason` values
 3. **Renderer** `AudioPlayer` component receives the IPC events and forwards them to `AudioScheduler`
@@ -34,7 +34,7 @@ Renderer (AudioPlayer)
     - **flavor**: maintains a concurrent pool (default 3) using the oldest-first eviction strategy when at capacity; flavor is discarded during NPC playback or dialogue sessions
    - Dialogue session events (`NpcDialogueSessionStarted` and `NpcDialogueSessionEnded`) control chat suppression during NPC interactions
 5. **StreamPlayer** handles the actual audio lifecycle:
-   - Requests an audio stream and reads MP3 data via `ReadableStreamDefaultReader`. The request preserves the raw `source`, normalized `audioClass`, and dialogue language metadata.
+     - Requests an audio stream in account settings mode and reads MP3 data via `ReadableStreamDefaultReader`. The request preserves the raw `source`, normalized `audioClass`, and dialogue language metadata. The backend applies the account's lexicon and voice changes; the player applies the saved speaking rate locally.
    - Feeds chunks into a `MediaSource` with `audio/mpeg` source buffer
    - Plays through `AudioContext` with a `GainNode` for volume and mute control
    - Includes stale-generation protection: old `play()` calls are ignored after a replacement

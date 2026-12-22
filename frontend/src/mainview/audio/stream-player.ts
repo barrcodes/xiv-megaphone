@@ -14,20 +14,25 @@ export interface StreamPlayback {
 }
 
 export interface StreamPlayerDeps {
-  createStream(request: {
-    text: string;
-    speaker?: string;
-    gender?: string;
-    race?: string;
-    modelCharaId?: number;
-    voiceOverrides?: Record<string, string>;
-    volume?: number;
-  }): Promise<{ streamId: string; gain: number }>;
+  createStream(
+    request: {
+      text: string;
+      speaker?: string;
+      gender?: string;
+      race?: string;
+      modelCharaId?: number;
+      voiceOverrides?: Record<string, string>;
+      volume?: number;
+    },
+    accountId: string,
+  ): Promise<{ streamId: string; gain: number }>;
 
   streamAudio(
     streamId: string,
     abortController: AbortController,
+    accountId: string,
   ): Promise<ReadableStreamDefaultReader<Uint8Array>>;
+  getAccountId?: () => string | undefined;
 
   createMediaSource(): MediaSource;
   revokeObjectURL(url: string): void;
@@ -51,9 +56,10 @@ export class StreamPlayer {
 
   play(job: PlaybackRequest): StreamPlayback {
     const gen = ++this.gen;
+    const accountId = this.deps.getAccountId?.();
     const trace = this.deps.createTrace();
     let settled = false;
-    let resolveFinished: (result: StreamPlayerResult) => void;
+    let resolveFinished: (result: StreamPlayerResult) => void = () => {};
     const finished = new Promise<StreamPlayerResult>((resolve) => {
       resolveFinished = resolve;
     });
@@ -83,7 +89,7 @@ export class StreamPlayer {
     }
     this.currentJob = playback;
 
-    this.startPlayback(job, gen, trace, ac, el, resolveFinished, (nextCleanup) => {
+    this.startPlayback(job, gen, trace, ac, el, resolveFinished, accountId, (nextCleanup) => {
       cleanup = nextCleanup;
     });
 
@@ -123,10 +129,16 @@ export class StreamPlayer {
     ac: AbortController,
     el: HTMLAudioElement,
     resolveFinished: (result: StreamPlayerResult) => void,
+    accountId: string | undefined,
     setCleanup: (cleanup: () => void) => void,
   ): Promise<void> {
     try {
-      const { streamId, gain } = await this.deps.createStream(job.tts);
+      if (!accountId) {
+        this.cleanupPlayback(el, trace);
+        resolveFinished({ kind: "cancelled" });
+        return;
+      }
+      const { streamId, gain } = await this.deps.createStream(job.tts, accountId);
 
       if (gen !== this.gen || ac.signal.aborted) {
         this.cleanupPlayback(el, trace);
@@ -178,7 +190,7 @@ export class StreamPlayer {
 
         try {
           const reader = await context.with(trace.parentCtx, () =>
-            this.deps.streamAudio(streamId, ac),
+            this.deps.streamAudio(streamId, ac, accountId),
           );
 
           while (true) {
@@ -207,7 +219,7 @@ export class StreamPlayer {
               trace.decoded();
             }
 
-            sb.appendBuffer(value);
+            sb.appendBuffer(new Uint8Array(value).buffer);
           }
 
           if (sb.updating) {

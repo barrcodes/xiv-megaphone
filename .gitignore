@@ -180,3 +180,6 @@ dist
 
 release.md
 todo.md
+
+# Local mirror of OpenCode config from the backend submodule
+/.opencode/

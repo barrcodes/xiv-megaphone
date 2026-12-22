@@ -1,4 +1,4 @@
-import { LayoutList, LogOut, ScrollText, Settings, User } from "lucide-react";
+import { AudioLines, LogOut, ScrollText, Settings, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/auth-provider";
@@ -14,7 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { VolumeControl } from "./VolumeControl";
 
 const navItems = [
-  { path: "/", label: "presets", icon: LayoutList },
+  { path: "/", label: "speechSettings", icon: AudioLines },
   { path: "/account", label: "account", icon: User },
   { path: "/logs", label: "logs", icon: ScrollText, debugOnly: true },
   { path: "/settings", label: "settings", icon: Settings },

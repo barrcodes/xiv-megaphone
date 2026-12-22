@@ -39,8 +39,4 @@ export class ConnectionManager {
   setPort(port: number): void {
     this.port = port;
   }
-
-  setPreset(id: string): void {
-    this.presetId = id;
-  }
 }

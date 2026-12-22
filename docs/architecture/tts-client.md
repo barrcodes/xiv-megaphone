@@ -31,7 +31,7 @@ Extends `SocketManager`. Parses incoming JSON messages as `IpcMessage` objects:
 - `"Cancel"` — stop NPC playback only (`{ scope: "npc" }`); chat and flavor are unaffected
 - `"Event"` — session lifecycle event (validated before forwarding)
 
-Applies lexicon replacements from the active preset before forwarding `"Say"` messages. Generates unique request IDs and `receivedAt` timestamps for each request.
+Preserves the original text when forwarding `"Say"` messages so the backend can apply the account lexicon. Generates unique request IDs and `receivedAt` timestamps for each request.
 
 ### PlaybackIpc
 

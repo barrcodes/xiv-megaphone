@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createStream, streamAudio } from "../api";
+import { useAuth } from "../lib/auth-provider";
 import { useStore } from "../store";
 import { AudioScheduler } from "./audio-scheduler";
 import { PlaybackTrace } from "./playback-trace";
@@ -7,6 +8,11 @@ import { StreamPlayer } from "./stream-player";
 
 export function AudioPlayer() {
   const schedulerRef = useRef<AudioScheduler | null>(null);
+  const { user } = useAuth();
+  const accountId = user?.id;
+  const accountIdRef = useRef(accountId);
+  accountIdRef.current = accountId;
+  const previousAccountId = useRef(accountId);
 
   useEffect(() => {
     const makePlayer = () =>
@@ -17,9 +23,12 @@ export function AudioPlayer() {
         createObjectURL: (mediaSource) => URL.createObjectURL(mediaSource),
         revokeObjectURL: (url) => URL.revokeObjectURL(url),
         createTrace: () => new PlaybackTrace(),
+        getAccountId: () => accountIdRef.current,
         getSpeakingRate: () => {
-          const { presets, activePresetId } = useStore.getState();
-          return presets.find((preset) => preset.id === activePresetId)?.speakingRate ?? 1;
+          const state = useStore.getState();
+          return state.speechSettingsAccountId === accountIdRef.current
+            ? (state.speechSettings?.speakingRate ?? 1.25)
+            : 1.25;
         },
         getVolume: () => useStore.getState().volume,
         getMuted: () => useStore.getState().muted,
@@ -54,6 +63,11 @@ export function AudioPlayer() {
       schedulerRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (previousAccountId.current !== accountId) schedulerRef.current?.cancel("all");
+    previousAccountId.current = accountId;
+  }, [accountId]);
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;

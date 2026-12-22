@@ -1,7 +1,6 @@
 import type { WebContents } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type WebSocket from "ws";
-import type { Preset } from "../../shared/types";
 import { TtsSocket } from "./tts-socket";
 
 // Mock ws module
@@ -38,16 +37,6 @@ vi.mock("./playback-ipc", () => ({
   }),
 }));
 
-function makePreset(overrides?: Record<string, unknown>) {
-  return {
-    id: "preset_1",
-    name: "Test Preset",
-    lexicon: {},
-    voiceOverrides: {},
-    ...overrides,
-  };
-}
-
 function makeWebContents() {
   return { isDestroyed: vi.fn(() => false) };
 }
@@ -69,10 +58,9 @@ describe("TtsSocket", () => {
   function createSocket() {
     const socket = new TtsSocket({
       port: 12345,
-      preset: makePreset() as Preset,
       webContents: webContents as unknown as WebContents,
-      onConnected,
-      onDisconnected,
+      onConnected: onConnected as () => void,
+      onDisconnected: onDisconnected as () => void,
     });
     // Simulate WebSocket open so connection is ready
     // SocketManager constructor calls connect() which calls new WebSocket
@@ -204,31 +192,6 @@ describe("TtsSocket", () => {
       expect(typeof calls[1][0].receivedAt).toBe("number");
     });
 
-    it("applies lexicon replacements", () => {
-      createSocket();
-      const _socket = new TtsSocket({
-        port: 12345,
-        preset: makePreset({ lexicon: { foo: "bar", hello: "hi" } }) as Preset,
-        webContents: webContents as unknown as WebContents,
-      });
-      mockWsOnMessage?.(
-        JSON.stringify({
-          Type: "Say",
-          Source: "AddonTalk",
-          Payload: "hello foo",
-        }),
-      );
-
-      expect(mockPlaybackIpc.createStream).toHaveBeenCalledWith(
-        expect.objectContaining({
-          tts: expect.objectContaining({
-            text: "hi bar",
-            rawPayload: "hello foo",
-          }),
-        }),
-      );
-    });
-
     it("forwards the original raw payload separately from normalized text", () => {
       createSocket();
       mockWsOnMessage?.(
@@ -332,14 +295,8 @@ describe("TtsSocket", () => {
       );
     });
 
-    it("includes voiceOverrides from preset", () => {
+    it("uses account settings mode without sending voice overrides", () => {
       createSocket();
-      const voiceOverrides = { Alisaie: "en-US-Wavenet-F" };
-      new TtsSocket({
-        port: 12345,
-        preset: makePreset({ voiceOverrides }) as Preset,
-        webContents: webContents as unknown as WebContents,
-      });
       mockWsOnMessage?.(
         JSON.stringify({
           Type: "Say",
@@ -350,8 +307,11 @@ describe("TtsSocket", () => {
 
       expect(mockPlaybackIpc.createStream).toHaveBeenCalledWith(
         expect.objectContaining({
-          tts: expect.objectContaining({ voiceOverrides }),
+          tts: expect.objectContaining({ speechSettingsMode: "account" }),
         }),
+      );
+      expect(mockPlaybackIpc.createStream.mock.calls[0][0].tts).not.toHaveProperty(
+        "voiceOverrides",
       );
     });
   });
@@ -450,30 +410,6 @@ describe("TtsSocket", () => {
       expect(mockPlaybackIpc.createStream).not.toHaveBeenCalled();
       expect(mockPlaybackIpc.cancel).not.toHaveBeenCalled();
       expect(mockPlaybackIpc.sendDialogueEvent).not.toHaveBeenCalled();
-    });
-  });
-
-  describe("updatePreset", () => {
-    it("updates the active preset", () => {
-      const socket = createSocket();
-      const newPreset = makePreset({ lexicon: { old: "new" } }) as Preset;
-
-      socket.updatePreset(newPreset);
-
-      // Send a message to verify the new lexicon is used
-      mockWsOnMessage?.(
-        JSON.stringify({
-          Type: "Say",
-          Source: "AddonTalk",
-          Payload: "old",
-        }),
-      );
-
-      expect(mockPlaybackIpc.createStream).toHaveBeenCalledWith(
-        expect.objectContaining({
-          tts: expect.objectContaining({ text: "new" }),
-        }),
-      );
     });
   });
 

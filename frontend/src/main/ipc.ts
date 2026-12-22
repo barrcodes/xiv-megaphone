@@ -11,13 +11,7 @@ import {
   setVolume,
 } from "./config";
 import { getI18nState, setMainLanguage } from "./i18n";
-import {
-  deletePreset,
-  getActivePresetId,
-  loadPresets,
-  savePreset,
-  setActivePresetId,
-} from "./presets";
+import { readSelectedLegacySpeechSettings } from "./presets";
 import type { TtsManager } from "./tts-manager";
 
 let registered = false;
@@ -31,51 +25,7 @@ export function registerIpcHandlers(
   if (registered) return;
   registered = true;
 
-  ipcMain.handle("getPresets", () => loadPresets());
-  ipcMain.handle("savePreset", (_, preset) => {
-    savePreset(preset);
-    if (preset.id === getActivePresetId()) {
-      ttsManager.updatePreset(preset);
-    }
-    const win = getWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("onPresetsChanged", loadPresets());
-    }
-  });
-  ipcMain.handle("deletePreset", (_, id) => {
-    deletePreset(id);
-    const presets = loadPresets();
-    const activeId = getActivePresetId();
-    const active = presets.find((p) => p.id === activeId);
-    if (active) {
-      ttsManager.updatePreset(active);
-    }
-    const win = getWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("onPresetsChanged", loadPresets());
-    }
-  });
-  ipcMain.handle("setActivePreset", (_, id) => {
-    setActivePresetId(id);
-    const presets = loadPresets();
-    const active = presets.find((p) => p.id === id);
-    if (active) {
-      ttsManager.updatePreset(active);
-    }
-    const win = getWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("onPresetsChanged", loadPresets());
-    }
-  });
-  ipcMain.handle("getActivePreset", () => {
-    const id = getActivePresetId();
-    const presets = loadPresets();
-    if (!presets.some((p) => p.id === id)) {
-      setActivePresetId("default");
-      return "default";
-    }
-    return id;
-  });
+  ipcMain.handle("speechSettings:readLegacy", () => readSelectedLegacySpeechSettings());
   ipcMain.handle("getConnectionState", () => ({
     status: ttsManager.getStatus(),
   }));

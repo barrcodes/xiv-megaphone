@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { supabase } from "./lib/supabase";
 
 vi.mock("./lib/supabase", () => ({
   supabase: { auth: { getSession: vi.fn().mockResolvedValue({ data: { session: null } }) } },
@@ -96,5 +97,90 @@ describe("plan portal action API", () => {
       "Failed to open plan confirmation: 409",
     );
     await expect(createPlanPortalAction("cancel")).rejects.not.toThrow("private server detail");
+  });
+});
+
+describe("speech settings API", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({
+      data: {
+        session: {
+          user: { id: "user-1" },
+          access_token: "token",
+        },
+      },
+    } as never);
+  });
+
+  it("loads friendly voice names from the authenticated TTS endpoint", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ voices: ["Sparda", "Victoria"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const { getSpeechVoices } = await import("./api");
+
+    await expect(getSpeechVoices("user-1")).resolves.toEqual(["Sparda", "Victoria"]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/tts\/voices$/),
+      expect.objectContaining({ headers: expect.any(Headers) }),
+    );
+  });
+
+  it("loads a selected voice sample from the authenticated TTS endpoint", async () => {
+    const sample = new Blob([Uint8Array.from([1, 2, 3])], { type: "audio/mpeg" });
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(sample, { status: 200, headers: { "Content-Type": "audio/mpeg" } }),
+      );
+    const { getSpeechVoiceSample } = await import("./api");
+    const controller = new AbortController();
+
+    await expect(
+      getSpeechVoiceSample("Sparda", "user-1", controller.signal),
+    ).resolves.toMatchObject({
+      type: "audio/mpeg",
+      size: 3,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/tts\/voices\/sample\?voice=Sparda$/),
+      expect.objectContaining({
+        signal: controller.signal,
+        headers: expect.any(Headers),
+      }),
+    );
+  });
+
+  it("sends the legacyImport marker only when explicitly requested", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            revision: 1,
+            speakingRate: 1.25,
+            voiceOverrides: {},
+            lexicon: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+    const { patchSpeechSettings } = await import("./api");
+    const draft = { speakingRate: 1.25, voiceOverrides: {}, lexicon: [] };
+
+    await patchSpeechSettings(draft, null, "user-1");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      ...draft,
+      revision: null,
+    });
+
+    await patchSpeechSettings(draft, null, "user-1", true);
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      ...draft,
+      revision: null,
+      legacyImport: true,
+    });
   });
 });

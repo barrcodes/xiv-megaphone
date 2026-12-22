@@ -6,10 +6,16 @@ export interface LogLine {
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected";
 
-export interface Preset {
-  id: string;
-  name: string;
+export interface SpeechSettingsDocument {
+  revision: number | null;
   speakingRate: number;
-  lexicon?: Record<string, string>;
   voiceOverrides: Record<string, string>;
+  lexicon: Array<{ term: string; pronunciation: string }>;
+}
+
+export type SpeechSettingsDraft = Omit<SpeechSettingsDocument, "revision">;
+
+export interface LegacySpeechSettings {
+  kind: "custom" | "default" | "unavailable";
+  settings: SpeechSettingsDraft;
 }
