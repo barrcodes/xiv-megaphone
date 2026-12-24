@@ -2,5 +2,5 @@
 
 - [overview](overview.md) — Electron 3-layer architecture, tech stack
 - [ipc](ipc.md) — IPC channels: main ↔ preload ↔ renderer
-- [tts-streaming](tts-streaming.md) — End-to-end TTS flow
+- [tts-streaming](tts-streaming.md) — End-to-end TTS flow and direct POST rollout
 - [tts-client](tts-client.md) — WebSocket client library

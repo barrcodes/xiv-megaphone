@@ -151,8 +151,7 @@ function makeDeps() {
     __resolveReader: (reader: ReadableStreamDefaultReader<Uint8Array>) => void;
     __notifyAudioSettings: () => void;
   } = {
-    createStream: vi.fn(() => Promise.resolve({ streamId: "s1", gain: 0.8 })),
-    streamAudio: vi.fn(() => readerPromise),
+    createStream: vi.fn(() => readerPromise.then((reader) => ({ gain: 0.8, reader }))),
     createMediaSource: vi.fn(() => ms as unknown as MediaSource),
     revokeObjectURL: vi.fn(),
     createObjectURL: vi.fn(() => "blob:fake"),
@@ -219,6 +218,24 @@ describe("StreamPlayer", () => {
 
       return expect(pb1.finished).resolves.toEqual({ kind: "cancelled" });
     });
+
+    it("does not cancel a completed playback when another job starts", async () => {
+      const events: string[] = [];
+      deps.onPlaybackEvent = (event) => events.push(event);
+      deps.createStream = vi.fn(() =>
+        Promise.resolve({ gain: 1, reader: createFakeReader() as never }),
+      );
+      const player = new StreamPlayer(deps);
+      const first = player.play(makeRequest({ id: "first" }));
+      await new Promise((r) => setTimeout(r, 0));
+      deps.__ms.__open();
+      await expect(first.finished).resolves.toEqual({ kind: "completed" });
+
+      deps.createStream = vi.fn(() => new Promise(() => {}));
+      const second = player.play(makeRequest({ id: "second" }));
+      expect(events).toEqual(["complete"]);
+      second.cancel();
+    });
   });
 
   describe("successful playback", () => {
@@ -230,16 +247,17 @@ describe("StreamPlayer", () => {
       await new Promise((r) => setTimeout(r, 0));
 
       deps.__ms.__open();
-      const reader = createFakeReader();
-      deps.__resolveReader(reader as unknown as ReadableStreamDefaultReader<Uint8Array>);
+      deps.__resolveReader(
+        createFakeReader() as unknown as ReadableStreamDefaultReader<Uint8Array>,
+      );
 
       const result = await pb.finished;
       expect(result).toEqual({ kind: "completed" });
       expect(deps.createStream).toHaveBeenCalledWith(
         { text: "hello", speechSettingsMode: "account" },
         "user-1",
+        expect.any(AbortSignal),
       );
-      expect(deps.streamAudio).toHaveBeenCalledWith("s1", expect.any(AbortController), "user-1");
       expect(deps.__ms.__sb.appendBuffer).toHaveBeenCalled();
     });
 
@@ -247,7 +265,9 @@ describe("StreamPlayer", () => {
       deps.getSpeakingRate = vi.fn(() => 1.5);
       deps.getVolume = vi.fn(() => 0.7);
       deps.getMuted = vi.fn(() => false);
-      deps.createStream = vi.fn(() => Promise.resolve({ streamId: "s1", gain: 0.5 }));
+      deps.createStream = vi.fn(() =>
+        Promise.resolve({ gain: 0.5, reader: createFakeReader() as never }),
+      );
 
       const player = new StreamPlayer(deps);
       const pb = player.play(makeRequest());
@@ -255,8 +275,7 @@ describe("StreamPlayer", () => {
       await new Promise((r) => setTimeout(r, 0));
 
       deps.__ms.__open();
-      const reader = createFakeReader();
-      deps.__resolveReader(reader as unknown as ReadableStreamDefaultReader<Uint8Array>);
+      await new Promise((r) => setTimeout(r, 0));
 
       await pb.finished;
       expect(mockGainNode.gain.value).toBe(0.35);
@@ -264,7 +283,9 @@ describe("StreamPlayer", () => {
 
     it("mutes audio when muted is true", async () => {
       deps.getMuted = vi.fn(() => true);
-      deps.createStream = vi.fn(() => Promise.resolve({ streamId: "s1", gain: 0.5 }));
+      deps.createStream = vi.fn(() =>
+        Promise.resolve({ gain: 0.5, reader: createFakeReader() as never }),
+      );
       deps.getVolume = vi.fn(() => 0.7);
 
       const player = new StreamPlayer(deps);
@@ -285,13 +306,16 @@ describe("StreamPlayer", () => {
       let muted = false;
       deps.getVolume = vi.fn(() => volume);
       deps.getMuted = vi.fn(() => muted);
-      deps.createStream = vi.fn(() => Promise.resolve({ streamId: "s1", gain: 0.8 }));
+      deps.createStream = vi.fn(() =>
+        Promise.resolve({ gain: 0.8, reader: createFakeReader() as never }),
+      );
 
       const player = new StreamPlayer(deps);
       const pb = player.play(makeRequest());
 
       await new Promise((r) => setTimeout(r, 0));
       deps.__ms.__open();
+      await new Promise((r) => setTimeout(r, 0));
       expect(mockGainNode.gain.value).toBe(0.4);
 
       volume = 0.25;
@@ -302,14 +326,40 @@ describe("StreamPlayer", () => {
       deps.__notifyAudioSettings();
       expect(mockGainNode.gain.value).toBe(0);
 
-      deps.__resolveReader(
-        createFakeReader() as unknown as ReadableStreamDefaultReader<Uint8Array>,
-      );
       await pb.finished;
     });
   });
 
   describe("cancellation", () => {
+    it("cancels while sourceopen is pending and cancels a response reader that arrives late", async () => {
+      let resolveStream!: (stream: {
+        gain: number;
+        reader: ReadableStreamDefaultReader<Uint8Array>;
+      }) => void;
+      deps.createStream = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveStream = resolve;
+          }),
+      );
+      const player = new StreamPlayer(deps);
+      const pb = player.play(makeRequest());
+      await new Promise((r) => setTimeout(r, 0));
+
+      pb.cancel();
+      await expect(pb.finished).resolves.toEqual({ kind: "cancelled" });
+      expect(deps.__ms.addSourceBuffer).not.toHaveBeenCalled();
+      expect(deps.revokeObjectURL).toHaveBeenCalledWith("blob:fake");
+
+      const lateReader = createFakeReader();
+      resolveStream({
+        gain: 1,
+        reader: lateReader as unknown as ReadableStreamDefaultReader<Uint8Array>,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(lateReader.cancel).toHaveBeenCalledTimes(1);
+    });
+
     it("resolves as cancelled when cancel is called before createStream resolves", async () => {
       const player = new StreamPlayer(deps);
       const pb = player.play(makeRequest());
@@ -327,7 +377,7 @@ describe("StreamPlayer", () => {
       pb.cancel();
 
       await pb.finished;
-      expect(deps.revokeObjectURL).not.toHaveBeenCalled();
+      expect(deps.revokeObjectURL).toHaveBeenCalledWith("blob:fake");
     });
   });
 
@@ -359,7 +409,7 @@ describe("StreamPlayer", () => {
       expect(result).toEqual({ kind: "errored", error: err });
     });
 
-    it("resolves as cancelled when createStream rejects with AbortError", async () => {
+    it("treats an unrequested createStream AbortError as a failure", async () => {
       const err = new Error("aborted");
       err.name = "AbortError";
       deps.createStream = vi.fn(() => Promise.reject(err));
@@ -368,50 +418,52 @@ describe("StreamPlayer", () => {
       const pb = player.play(makeRequest());
 
       const result = await pb.finished;
-      expect(result).toEqual({ kind: "cancelled" });
+      expect(result).toEqual({ kind: "errored", error: err });
     });
 
     it("resolves as errored when stream audio fails", async () => {
+      const err = new Error("stream read failed");
+      deps.createStream = vi.fn(() =>
+        Promise.resolve({
+          gain: 1,
+          reader: {
+            read: vi.fn(() => Promise.reject(err)),
+            cancel: vi.fn(() => Promise.resolve()),
+            releaseLock: vi.fn(),
+            closed: Promise.resolve(),
+          } as unknown as ReadableStreamDefaultReader<Uint8Array>,
+        }),
+      );
       const player = new StreamPlayer(deps);
       const pb = player.play(makeRequest());
-
       await new Promise((r) => setTimeout(r, 0));
       deps.__ms.__open();
-      const err = new Error("stream read failed");
-      const badReader = {
-        read: vi.fn(() => Promise.reject(err)),
-        cancel: vi.fn(() => Promise.resolve()),
-        releaseLock: vi.fn(),
-        get closed() {
-          return Promise.resolve();
-        },
-      };
-      deps.__resolveReader(badReader as unknown as ReadableStreamDefaultReader<Uint8Array>);
 
       const result = await pb.finished;
       expect(result).toEqual({ kind: "errored", error: err });
     });
 
-    it("resolves as cancelled when stream audio AbortError occurs", async () => {
-      const player = new StreamPlayer(deps);
-      const pb = player.play(makeRequest());
-
-      await new Promise((r) => setTimeout(r, 0));
-      deps.__ms.__open();
+    it("treats an unrequested reader AbortError as a failure", async () => {
       const err = new Error("aborted");
       err.name = "AbortError";
-      const badReader = {
-        read: vi.fn(() => Promise.reject(err)),
-        cancel: vi.fn(() => Promise.resolve()),
-        releaseLock: vi.fn(),
-        get closed() {
-          return Promise.resolve();
-        },
-      };
-      deps.__resolveReader(badReader as unknown as ReadableStreamDefaultReader<Uint8Array>);
+      deps.createStream = vi.fn(() =>
+        Promise.resolve({
+          gain: 1,
+          reader: {
+            read: vi.fn(() => Promise.reject(err)),
+            cancel: vi.fn(() => Promise.resolve()),
+            releaseLock: vi.fn(),
+            closed: Promise.resolve(),
+          } as unknown as ReadableStreamDefaultReader<Uint8Array>,
+        }),
+      );
+      const player = new StreamPlayer(deps);
+      const pb = player.play(makeRequest());
+      await new Promise((r) => setTimeout(r, 0));
+      deps.__ms.__open();
 
       const result = await pb.finished;
-      expect(result).toEqual({ kind: "cancelled" });
+      expect(result).toEqual({ kind: "errored", error: err });
     });
   });
 });

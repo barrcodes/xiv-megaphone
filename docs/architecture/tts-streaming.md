@@ -40,6 +40,26 @@ Renderer (AudioPlayer)
    - Includes stale-generation protection: old `play()` calls are ignored after a replacement
    - Tracks cleanup via a swappable cleanup function (upgraded when `AudioContext` and object URL are created)
 
+## Direct POST Streaming Rollout
+
+The direct-delivery path reuses the existing `MediaSource` playback pipeline. The desktop client sends the TTS request as `POST /tts/stream` with `Accept: audio/mpeg`; `X-Audio-Gain` carries the playback gain and the response's `X-Stream-Id` is read into `tts.stream_id` for trace correlation. The backend response is an incrementally delivered MP3 body. The desktop trace marks this path with `tts.delivery=direct`.
+
+Roll out backend-first: deploy and verify the backend response contract before enabling direct delivery in the desktop client. Keep the existing JSON `POST /tts/stream` followed by `GET /tts/stream/:streamId` flow available for older clients. Do not remove that compatibility route as part of enabling direct delivery.
+
+### Verification
+
+- Confirm the direct POST returns `audio/mpeg`, a usable `X-Stream-Id`, and the requested gain behavior via `X-Audio-Gain`.
+- Observe progressive playback while the response is still arriving; verify MP3 chunks append through `MediaSource` rather than waiting for a complete file.
+- Cancel during generation and during playback. Confirm fetch abort and player cleanup, and distinguish a client disconnect from a successfully completed stream.
+- Check billing at its existing commit boundary: cancellation before billing must not charge; cancellation after the spend must not be treated as a refund. Verify backend billing records rather than inferring from playback cancellation.
+- Compare backend generation spans with desktop playback spans for direct POST and legacy POST/GET requests. Direct delivery uses a single POST request; legacy request counts and behavior remain unchanged.
+
+### Metrics and Deferred Cleanup
+
+Track direct and legacy deliveries separately using `tts.delivery`, request route/status, stream ID correlation, time to first audio, total response duration, cancellation/error counts, and billing outcomes. Do not expose raw user text, voice settings, or audio in logs. The stream ID is an operational correlation identifier, not user content.
+
+Removing legacy JSON/GET support, deleting old client compatibility code, and any broader stream lifecycle cleanup are deferred until old-client usage is measured and the direct path is stable. Keep those cleanup tasks separate from rollout and preserve cancellation and billing semantics during any later removal.
+
 ## Audio Classes
 
 | Class | Policy | Concurrency | Interruption |

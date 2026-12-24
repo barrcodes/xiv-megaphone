@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { createStream, streamAudio } from "../api";
+import { createStream } from "../api";
 import { useAuth } from "../lib/auth-provider";
 import { useStore } from "../store";
 import { AudioScheduler } from "./audio-scheduler";
@@ -18,7 +18,6 @@ export function AudioPlayer() {
     const makePlayer = () =>
       new StreamPlayer({
         createStream,
-        streamAudio,
         createMediaSource: () => new MediaSource(),
         createObjectURL: (mediaSource) => URL.createObjectURL(mediaSource),
         revokeObjectURL: (url) => URL.revokeObjectURL(url),

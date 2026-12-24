@@ -105,18 +105,15 @@ export async function patchSpeechSettings(
   return res.json();
 }
 
-interface CreateStreamResponse {
-  streamId: string;
-  gain: number;
-}
-
 export const createStream = async (
   request: CreateStreamRequest,
   accountId: string,
-): Promise<CreateStreamResponse> => {
+  signal?: AbortSignal,
+): Promise<{ gain: number; reader: ReadableStreamDefaultReader<Uint8Array> }> => {
   return tracer.startActiveSpan("POST /tts/stream", { kind: SpanKind.CLIENT }, async (span) => {
     span.setAttributes({
       "tts.provider": "inworld",
+      "tts.delivery": "direct",
       "http.request.method": "POST",
       "http.route": "/tts/stream",
       "url.scheme": new URL(env.VITE_BACKEND_URL).protocol.replace(":", ""),
@@ -127,8 +124,9 @@ export const createStream = async (
         `${env.VITE_BACKEND_URL}/tts/stream`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", Accept: "audio/mpeg" },
           body: JSON.stringify(request),
+          signal,
         },
         accountId,
       );
@@ -136,16 +134,36 @@ export const createStream = async (
       span.setAttribute("http.response.status_code", res.status);
 
       if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
         span.setStatus({ code: SpanStatusCode.ERROR });
         span.setAttribute("tts.outcome", "rejected");
-        throw new Error(`Failed to create stream: ${res.status}`);
+        throw new Error(`Failed to start audio stream: ${res.status}`);
       }
 
+      const contentType = res.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+      if (contentType !== "audio/mpeg") {
+        void res.body?.cancel().catch(() => {});
+        throw new Error(`Invalid audio stream content type: ${contentType ?? "missing"}`);
+      }
+      const gainHeader = res.headers.get("X-Audio-Gain");
+      const gain =
+        gainHeader === null || gainHeader.trim() === "" ? Number.NaN : Number(gainHeader);
+      if (!Number.isFinite(gain) || gain < 0) {
+        void res.body?.cancel().catch(() => {});
+        throw new Error("Invalid audio stream gain");
+      }
+      if (!res.body) throw new Error("Audio stream response body is null");
+
+      const streamId = res.headers.get("X-Stream-Id");
+      if (streamId) span.setAttribute("tts.stream_id", streamId);
       span.setStatus({ code: SpanStatusCode.OK });
       span.setAttribute("tts.outcome", "created");
-
-      return await res.json();
+      return { gain, reader: res.body.getReader() };
     } catch (err) {
+      if (signal?.aborted) {
+        span.setAttribute("tts.outcome", "cancelled");
+        throw err;
+      }
       if (err instanceof Error) {
         span.recordException(err);
         span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
@@ -156,60 +174,6 @@ export const createStream = async (
     }
   });
 };
-
-export async function streamAudio(
-  streamId: string,
-  abortController: AbortController,
-  accountId: string,
-) {
-  return tracer.startActiveSpan(
-    "GET /tts/stream/:streamId",
-    { kind: SpanKind.CLIENT },
-    async (span) => {
-      span.setAttributes({
-        "http.request.method": "GET",
-        "http.route": "/tts/stream/:streamId",
-        "url.scheme": new URL(env.VITE_BACKEND_URL).protocol.replace(":", ""),
-        "server.address": new URL(env.VITE_BACKEND_URL).hostname,
-        "tts.stream_id": streamId,
-      });
-      try {
-        const res = await authFetch(
-          `${env.VITE_BACKEND_URL}/tts/stream/${streamId}`,
-          {
-            signal: abortController.signal,
-          },
-          accountId,
-        );
-
-        span.setAttribute("http.response.status_code", res.status);
-
-        if (!res.ok) {
-          span.setStatus({ code: SpanStatusCode.ERROR });
-          throw new Error(`Failed to fetch audio stream: ${res.status}`);
-        }
-
-        if (!res.body) {
-          span.setStatus({ code: SpanStatusCode.ERROR });
-          throw new Error("Failed to fetch audio stream: Response body is null");
-        }
-
-        span.setStatus({ code: SpanStatusCode.OK });
-        span.setAttribute("tts.outcome", "streaming");
-
-        return res.body.getReader();
-      } catch (err) {
-        if (err instanceof Error) {
-          span.recordException(err);
-          span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
-        }
-        throw err;
-      } finally {
-        span.end();
-      }
-    },
-  );
-}
 
 export async function getBalance(): Promise<number> {
   const res = await authFetch(`${env.VITE_BACKEND_URL}/credits/balance`);
