@@ -40,6 +40,37 @@ export interface StreamPlayerDeps {
   onPlaybackEvent?: (event: "complete" | "cancel") => void;
 }
 
+async function waitForSourceBufferIdle(sb: SourceBuffer, signal: AbortSignal): Promise<void> {
+  while (sb.updating) {
+    if (signal.aborted) {
+      throw new DOMException("Playback aborted", "AbortError");
+    }
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        sb.removeEventListener("updateend", onUpdateEnd);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const settle = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        callback();
+      };
+      const onUpdateEnd = () => settle(resolve);
+      const onAbort = () =>
+        settle(() => reject(new DOMException("Playback aborted", "AbortError")));
+
+      sb.addEventListener("updateend", onUpdateEnd);
+      signal.addEventListener("abort", onAbort);
+
+      // Close the gap between the loop check and listener registration.
+      if (!sb.updating) onUpdateEnd();
+      else if (signal.aborted) onAbort();
+    });
+  }
+}
+
 export class StreamPlayer {
   private deps: StreamPlayerDeps;
   private gen = 0;
@@ -253,23 +284,8 @@ export class StreamPlayer {
             trace.decoding();
           }
 
-          if (sb.updating) {
-            await new Promise<void>((resolve, reject) => {
-              const onUpdateEnd = () => {
-                ac.signal.removeEventListener("abort", onAbort);
-                if (gen === this.gen) trace.decoded();
-                resolve();
-              };
-              const onAbort = () => {
-                sb.removeEventListener("updateend", onUpdateEnd);
-                reject(new DOMException("Playback aborted", "AbortError"));
-              };
-              sb.addEventListener("updateend", onUpdateEnd, { once: true });
-              ac.signal.addEventListener("abort", onAbort, { once: true });
-            });
-          } else if (gen === this.gen) {
-            trace.decoded();
-          }
+          await waitForSourceBufferIdle(sb, ac.signal);
+          if (gen === this.gen) trace.decoded();
 
           if (gen !== this.gen || ac.signal.aborted) {
             finish({ kind: "cancelled" }, true);
@@ -278,20 +294,7 @@ export class StreamPlayer {
           sb.appendBuffer(new Uint8Array(value).buffer);
         }
 
-        if (sb.updating) {
-          await new Promise<void>((resolve, reject) => {
-            const onUpdateEnd = () => {
-              ac.signal.removeEventListener("abort", onAbort);
-              resolve();
-            };
-            const onAbort = () => {
-              sb.removeEventListener("updateend", onUpdateEnd);
-              reject(new DOMException("Playback aborted", "AbortError"));
-            };
-            sb.addEventListener("updateend", onUpdateEnd, { once: true });
-            ac.signal.addEventListener("abort", onAbort, { once: true });
-          });
-        }
+        await waitForSourceBufferIdle(sb, ac.signal);
 
         if (ac.signal.aborted || gen !== this.gen) {
           finish({ kind: "cancelled" }, true);

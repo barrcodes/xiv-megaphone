@@ -94,7 +94,12 @@ function makeRequest(overrides?: Partial<PlaybackRequest>): PlaybackRequest {
 
 function createFakeSourceBuffer() {
   let updating = false;
-  let onUpdateEnd: (() => void) | null = null;
+  let autoComplete = true;
+  const listeners = new Set<() => void>();
+  const complete = () => {
+    updating = false;
+    for (const listener of [...listeners]) listener();
+  };
   return {
     mode: "",
     get updating() {
@@ -102,16 +107,27 @@ function createFakeSourceBuffer() {
     },
     appendBuffer: vi.fn((_data: BufferSource) => {
       updating = true;
-      setTimeout(() => {
-        updating = false;
-        onUpdateEnd?.();
-      }, 0);
+      if (autoComplete) setTimeout(complete, 0);
     }),
     addEventListener: vi.fn((event: string, handler: () => void) => {
-      if (event === "updateend") onUpdateEnd = handler;
+      if (event === "updateend") listeners.add(handler);
     }),
-    removeEventListener: vi.fn(),
-    __onUpdateEnd: () => onUpdateEnd,
+    removeEventListener: vi.fn((event: string, handler: () => void) => {
+      if (event === "updateend") listeners.delete(handler);
+    }),
+    __setUpdating(value: boolean) {
+      updating = value;
+    },
+    __setAutoComplete(value: boolean) {
+      autoComplete = value;
+    },
+    __dispatchUpdateEnd() {
+      for (const listener of [...listeners]) listener();
+    },
+    __complete() {
+      complete();
+    },
+    __listenerCount: () => listeners.size,
   };
 }
 
@@ -239,6 +255,47 @@ describe("StreamPlayer", () => {
   });
 
   describe("successful playback", () => {
+    it("rechecks updating after stale updateend events before appendBuffer", async () => {
+      const reader = createFakeReader();
+      deps.createStream = vi.fn(() => Promise.resolve({ gain: 1, reader: reader as never }));
+      deps.__ms.__sb.__setUpdating(true);
+      const player = new StreamPlayer(deps);
+      const pb = player.play(makeRequest());
+      await new Promise((r) => setTimeout(r, 0));
+      deps.__ms.__open();
+      await new Promise((r) => setTimeout(r, 0));
+
+      deps.__ms.__sb.__dispatchUpdateEnd();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(deps.__ms.__sb.appendBuffer).not.toHaveBeenCalled();
+      expect(deps.__ms.__sb.__listenerCount()).toBe(1);
+      deps.__ms.__sb.__complete();
+      await expect(pb.finished).resolves.toEqual({ kind: "completed" });
+      expect(deps.__ms.__sb.appendBuffer).toHaveBeenCalledTimes(1);
+    });
+
+    it("rechecks updating after stale updateend events before endOfStream", async () => {
+      deps.createStream = vi.fn(() =>
+        Promise.resolve({ gain: 1, reader: createFakeReader() as never }),
+      );
+      deps.__ms.__sb.__setAutoComplete(false);
+      const player = new StreamPlayer(deps);
+      const pb = player.play(makeRequest());
+      await new Promise((r) => setTimeout(r, 0));
+      deps.__ms.__open();
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(deps.__ms.__sb.appendBuffer).toHaveBeenCalledTimes(1);
+      expect(deps.__ms.__sb.__listenerCount()).toBe(1);
+      deps.__ms.__sb.__dispatchUpdateEnd();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(deps.__ms.endOfStream).not.toHaveBeenCalled();
+      expect(deps.__ms.__sb.__listenerCount()).toBe(1);
+      deps.__ms.__sb.__complete();
+      await expect(pb.finished).resolves.toEqual({ kind: "completed" });
+      expect(deps.__ms.endOfStream).toHaveBeenCalledTimes(1);
+    });
+
     it("creates stream and plays audio", async () => {
       const player = new StreamPlayer(deps);
       const pb = player.play(makeRequest());
@@ -331,6 +388,23 @@ describe("StreamPlayer", () => {
   });
 
   describe("cancellation", () => {
+    it("removes the updateend listener when cancelled during a buffer wait", async () => {
+      const reader = createFakeReader();
+      deps.createStream = vi.fn(() => Promise.resolve({ gain: 1, reader: reader as never }));
+      deps.__ms.__sb.__setUpdating(true);
+      const player = new StreamPlayer(deps);
+      const pb = player.play(makeRequest());
+      await new Promise((r) => setTimeout(r, 0));
+      deps.__ms.__open();
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(deps.__ms.__sb.__listenerCount()).toBe(1);
+      pb.cancel();
+
+      await expect(pb.finished).resolves.toEqual({ kind: "cancelled" });
+      expect(deps.__ms.__sb.__listenerCount()).toBe(0);
+    });
+
     it("cancels while sourceopen is pending and cancels a response reader that arrives late", async () => {
       let resolveStream!: (stream: {
         gain: number;
