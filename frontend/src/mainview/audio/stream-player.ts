@@ -144,6 +144,7 @@ export class StreamPlayer {
       (result, abort = false) => {
         if (settled) return;
         settled = true;
+        if (result.kind === "errored") trace.error(result.error);
         if (abort) {
           ac.abort();
           void activeReader?.cancel().catch(() => {});
@@ -194,6 +195,13 @@ export class StreamPlayer {
     setReader: (reader: ReadableStreamDefaultReader<Uint8Array>) => void,
     finish: (result: StreamPlayerResult, abort?: boolean) => void,
   ): Promise<void> {
+    const onMediaError = () => {
+      const detail = el.error ? ` (media error ${el.error.code})` : "";
+      const error = new Error(`Audio element playback failed${detail}`);
+      finish({ kind: "errored", error }, true);
+    };
+    let onPlaying: (() => void) | null = null;
+    el.addEventListener("error", onMediaError);
     try {
       if (!accountId) {
         finish({ kind: "cancelled" });
@@ -263,11 +271,16 @@ export class StreamPlayer {
       updateGain();
       const sb = ms.addSourceBuffer("audio/mpeg");
       sb.mode = "sequence";
-      const onPlaying = () => trace.playing();
+      onPlaying = () => trace.playing();
       el.addEventListener("playing", onPlaying);
       el.defaultPlaybackRate = speakingRate;
       el.playbackRate = speakingRate;
-      el.play().catch(() => {});
+      // Do not wait for playback to begin before feeding MediaSource: play() may
+      // remain pending until the first appended bytes are available.
+      void el.play().catch((err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        finish({ kind: "errored", error }, true);
+      });
 
       try {
         while (true) {
@@ -340,7 +353,6 @@ export class StreamPlayer {
       } catch (err: unknown) {
         if (!ac.signal.aborted) {
           const error = err instanceof Error ? err : new Error(String(err));
-          trace.error(error);
           finish({ kind: "errored", error }, true);
         } else {
           finish({ kind: "cancelled" }, true);
@@ -351,11 +363,13 @@ export class StreamPlayer {
     } catch (err) {
       if (!ac.signal.aborted) {
         const error = err instanceof Error ? err : new Error(String(err));
-        trace.error(error);
         finish({ kind: "errored", error }, true);
       } else {
         finish({ kind: "cancelled" }, true);
       }
+    } finally {
+      if (onPlaying) el.removeEventListener("playing", onPlaying);
+      el.removeEventListener("error", onMediaError);
     }
   }
 }

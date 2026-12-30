@@ -125,7 +125,7 @@ class FakePlayer implements IPlayer {
   }
 }
 
-function makeScheduler() {
+function makeScheduler(mode: "finish-current" | "interleave" | "interrupt" = "finish-current") {
   const npcPlayer = new FakePlayer();
   const chatPlayer = new FakePlayer();
   const flavorPlayers = [new FakePlayer(), new FakePlayer(), new FakePlayer()];
@@ -136,6 +136,7 @@ function makeScheduler() {
     maxChatAgeMs: 5000,
     maxChatResumeAttempts: 2,
     flavorPoolSize: 3,
+    chatDuringDialogue: mode,
     now: () => now,
   });
 
@@ -144,6 +145,8 @@ function makeScheduler() {
     chatPlayer,
     flavorPlayers,
     scheduler,
+    setMode: (next: "finish-current" | "interleave" | "interrupt") =>
+      scheduler.setChatDuringDialogue(next),
     advanceTime: (ms: number) => {
       now += ms;
     },
@@ -151,6 +154,79 @@ function makeScheduler() {
 }
 
 describe("AudioScheduler", () => {
+  it("does not notify playback controls for chat-only or flavor-only queue changes", () => {
+    let changes = 0;
+    const scheduler = new AudioScheduler(new FakePlayer(), new FakePlayer(), [new FakePlayer()], {
+      onChange: () => {
+        changes += 1;
+      },
+    });
+    scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+    const afterStart = changes;
+    scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+    scheduler.enqueue(makeRequest({ audioClass: "flavor" }));
+    expect(changes).toBe(afterStart);
+  });
+
+  it("keeps missed-line feedback after space opens, then clears it when NPC backlog drains", async () => {
+    const npcPlayer = new FakePlayer();
+    const scheduler = new AudioScheduler(npcPlayer, new FakePlayer(), [], {
+      maxNpcQueue: 1,
+    });
+    scheduler.enqueue(makeRequest({ id: "npc-active", audioClass: "npc" }));
+    scheduler.enqueue(makeRequest({ id: "npc-pending", audioClass: "npc" }));
+    scheduler.enqueue(makeRequest({ id: "npc-rejected", audioClass: "npc" }));
+
+    expect(scheduler.npcQueueFull).toBe(true);
+    expect(scheduler.rejectedNpcCountValue).toBe(1);
+
+    npcPlayer.completeNext();
+    await flush();
+    expect(scheduler.npcQueueFull).toBe(false);
+    expect(scheduler.rejectedNpcCountValue).toBe(1);
+
+    npcPlayer.completeNext();
+    await flush();
+    expect(scheduler.rejectedNpcCountValue).toBe(0);
+  });
+
+  it("clears missed-line feedback when Skip current removes the final NPC", () => {
+    const npcPlayer = new FakePlayer();
+    const scheduler = new AudioScheduler(npcPlayer, new FakePlayer(), [], {
+      maxNpcQueue: 1,
+    });
+    scheduler.enqueue(makeRequest({ id: "npc-active", audioClass: "npc" }));
+    scheduler.enqueue(makeRequest({ id: "npc-pending", audioClass: "npc" }));
+    scheduler.enqueue(makeRequest({ id: "npc-rejected", audioClass: "npc" }));
+
+    scheduler.skipCurrent();
+    expect(npcPlayer.currentRequest?.id).toBe("npc-pending");
+    expect(scheduler.rejectedNpcCountValue).toBe(1);
+
+    scheduler.skipCurrent();
+    expect(npcPlayer.currentRequest).toBeNull();
+    expect(scheduler.rejectedNpcCountValue).toBe(0);
+  });
+
+  it("resets stale dialogue protection on disconnect without dropping NPC playback", async () => {
+    const { scheduler, npcPlayer, chatPlayer } = makeScheduler();
+    scheduler.handleDialogueEvent(makeDialogueEvent({ reason: DialogueEventReason.AddonShown }));
+    const chat = makeRequest({ audioClass: "chat" });
+    scheduler.enqueue(chat);
+    const npc1 = makeRequest({ audioClass: "npc" });
+    const npc2 = makeRequest({ audioClass: "npc" });
+    scheduler.enqueue(npc1);
+    scheduler.enqueue(npc2);
+    scheduler.transportDisconnected();
+    expect(npcPlayer.currentRequest?.id).toBe(npc1.id);
+    npcPlayer.completeNext();
+    await flush();
+    expect(npcPlayer.currentRequest?.id).toBe(npc2.id);
+    npcPlayer.completeNext();
+    await flush();
+    expect(chatPlayer.currentRequest?.id).toBe(chat.id);
+  });
+
   describe("NPC lane", () => {
     it("starts NPC immediately", () => {
       const { scheduler, npcPlayer } = makeScheduler();
@@ -161,7 +237,7 @@ describe("AudioScheduler", () => {
       expect(npcPlayer.currentRequest?.id).toBe(req.id);
     });
 
-    it("replaces old NPC with new NPC", () => {
+    it("queues NPC FIFO instead of replacing the active NPC", () => {
       const { scheduler, npcPlayer } = makeScheduler();
       const req1 = makeRequest({ audioClass: "npc" });
       const req2 = makeRequest({ audioClass: "npc" });
@@ -169,11 +245,23 @@ describe("AudioScheduler", () => {
       scheduler.enqueue(req1);
       scheduler.enqueue(req2);
 
-      expect(npcPlayer.currentRequest?.id).toBe(req2.id);
+      expect(npcPlayer.currentRequest?.id).toBe(req1.id);
+      expect(scheduler.npcQueueLength).toBe(1);
       expect(npcPlayer.cancelled).toBe(false);
     });
 
-    it("cancels previous NPC when replaced", async () => {
+    it("continues the NPC FIFO after a failed playback", async () => {
+      const { scheduler, npcPlayer } = makeScheduler();
+      const first = makeRequest({ audioClass: "npc" });
+      const second = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(first);
+      scheduler.enqueue(second);
+      npcPlayer.failNext();
+      await flush();
+      expect(npcPlayer.currentRequest?.id).toBe(second.id);
+    });
+
+    it("does not cancel the active NPC when a new NPC arrives", async () => {
       const { scheduler, npcPlayer } = makeScheduler();
       const req1 = makeRequest({ audioClass: "npc" });
       const req2 = makeRequest({ audioClass: "npc" });
@@ -181,10 +269,10 @@ describe("AudioScheduler", () => {
       scheduler.enqueue(req1);
       scheduler.enqueue(req2);
 
-      expect(npcPlayer.cancelledJobIds).toContain(req1.id);
+      expect(npcPlayer.cancelledJobIds).not.toContain(req1.id);
     });
 
-    it("NPC completion alone does not trigger chat drain", () => {
+    it("finishes active chat before starting queued NPC", async () => {
       const { scheduler, npcPlayer, chatPlayer } = makeScheduler();
       const chatReq = makeRequest({ audioClass: "chat" });
       const npcReq = makeRequest({ audioClass: "npc" });
@@ -193,8 +281,11 @@ describe("AudioScheduler", () => {
       expect(chatPlayer.currentRequest?.id).toBe(chatReq.id);
 
       scheduler.enqueue(npcReq);
-      expect(chatPlayer.currentRequest).toBeNull();
+      expect(chatPlayer.currentRequest?.id).toBe(chatReq.id);
 
+      chatPlayer.completeNext();
+      await flush();
+      expect(npcPlayer.currentRequest?.id).toBe(npcReq.id);
       npcPlayer.completeNext();
       expect(chatPlayer.currentRequest).toBeNull();
     });
@@ -329,7 +420,7 @@ describe("AudioScheduler", () => {
       expect(chatPlayer.currentRequest?.tts.text).toBe("third");
     });
 
-    it("expires stale queued chat", () => {
+    it("expires stale queued chat", async () => {
       const { scheduler, chatPlayer, advanceTime } = makeScheduler();
       const req1 = makeRequest({
         audioClass: "chat",
@@ -345,6 +436,7 @@ describe("AudioScheduler", () => {
       advanceTime(6000); // exceeds maxChatAgeMs (5000)
 
       chatPlayer.completeNext();
+      await flush();
       // req2 should be expired, nothing left to play
       expect(chatPlayer.currentRequest).toBeNull();
     });
@@ -363,8 +455,8 @@ describe("AudioScheduler", () => {
       expect(scheduler.chatQueueLength).toBe(1);
     });
 
-    it("interrupts active chat when NPC starts", () => {
-      const { scheduler, chatPlayer } = makeScheduler();
+    it("interrupts active chat when NPC starts in interrupt mode", () => {
+      const { scheduler, chatPlayer } = makeScheduler("interrupt");
       const chatReq = makeRequest({ audioClass: "chat" });
       const npcReq = makeRequest({ audioClass: "npc" });
 
@@ -376,8 +468,8 @@ describe("AudioScheduler", () => {
       expect(scheduler.interruptedChatRequest?.id).toBe(chatReq.id);
     });
 
-    it("resumes interrupted chat before queued chat", async () => {
-      const { scheduler, chatPlayer } = makeScheduler();
+    it("resumes interrupted chat after the NPC backlog", async () => {
+      const { scheduler, chatPlayer, npcPlayer } = makeScheduler("interrupt");
       const chat1 = makeRequest({
         audioClass: "chat",
         tts: { text: "interrupted", voiceOverrides: {}, speechSettingsMode: "account" },
@@ -399,59 +491,46 @@ describe("AudioScheduler", () => {
       );
       await flush();
 
+      expect(npcPlayer.currentRequest?.audioClass).toBe("npc");
+      npcPlayer.completeNext();
+      await flush();
       expect(chatPlayer.currentRequest?.tts.text).toBe("interrupted");
     });
 
-    it("limits interrupted chat resume attempts", async () => {
-      const { scheduler, chatPlayer } = makeScheduler();
+    it("limits interrupted chat resumes to the configured cap", async () => {
+      const { scheduler, chatPlayer } = makeScheduler("interrupt");
       const chatReq = makeRequest({ audioClass: "chat" });
-      const npc1 = makeRequest({ audioClass: "npc" });
-
       scheduler.enqueue(chatReq);
-      scheduler.handleDialogueEvent(makeDialogueEvent({ reason: DialogueEventReason.AddonShown }));
-      scheduler.enqueue(npc1);
-
-      // NPC session ends, chat resumes (attempt 1)
-      scheduler.handleDialogueEvent(
-        makeDialogueEvent({ reason: DialogueEventReason.DialogueContextEnded }),
-      );
-      await flush();
-      expect(chatPlayer.currentRequest?.id).toBe(chatReq.id);
-
-      // Interrupted again by another NPC
-      const npc2 = makeRequest({ audioClass: "npc" });
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const sessionId = `resume_${attempt}`;
+        scheduler.handleDialogueEvent(
+          makeDialogueEvent({
+            sessionId,
+            reason: DialogueEventReason.AddonShown,
+          }),
+        );
+        expect(chatPlayer.currentRequest).toBeNull();
+        scheduler.handleDialogueEvent(
+          makeDialogueEvent({
+            eventType: IpcEventType.NpcDialogueSessionEnded,
+            sessionId,
+            reason: DialogueEventReason.DialogueContextEnded,
+          }),
+        );
+        await flush();
+        expect(chatPlayer.currentRequest?.id).toBe(chatReq.id);
+      }
       scheduler.handleDialogueEvent(
         makeDialogueEvent({
-          sessionId: "session_2",
+          sessionId: "resume_3",
           reason: DialogueEventReason.AddonShown,
         }),
       );
-      scheduler.enqueue(npc2);
-
-      // Session ends again, chat resumes (attempt 2)
+      expect(chatPlayer.currentRequest).toBeNull();
       scheduler.handleDialogueEvent(
         makeDialogueEvent({
-          sessionId: "session_2",
-          reason: DialogueEventReason.DialogueContextEnded,
-        }),
-      );
-      await flush();
-      expect(chatPlayer.currentRequest?.id).toBe(chatReq.id);
-
-      // Interrupted a third time
-      const npc3 = makeRequest({ audioClass: "npc" });
-      scheduler.handleDialogueEvent(
-        makeDialogueEvent({
-          sessionId: "session_3",
-          reason: DialogueEventReason.AddonShown,
-        }),
-      );
-      scheduler.enqueue(npc3);
-
-      // Session ends, should NOT resume (maxChatResumeAttempts = 2)
-      scheduler.handleDialogueEvent(
-        makeDialogueEvent({
-          sessionId: "session_3",
+          eventType: IpcEventType.NpcDialogueSessionEnded,
+          sessionId: "resume_3",
           reason: DialogueEventReason.DialogueContextEnded,
         }),
       );
@@ -459,12 +538,13 @@ describe("AudioScheduler", () => {
       expect(chatPlayer.currentRequest).toBeNull();
     });
 
-    it("discards interrupted chat that expired", () => {
-      const { scheduler, chatPlayer, advanceTime } = makeScheduler();
+    it("discards interrupted chat that expired", async () => {
+      const { scheduler, chatPlayer, npcPlayer, advanceTime } = makeScheduler("interrupt");
       const chatReq = makeRequest({ audioClass: "chat" });
       const npcReq = makeRequest({ audioClass: "npc" });
 
       scheduler.enqueue(chatReq);
+      scheduler.handleDialogueEvent(makeDialogueEvent({ reason: DialogueEventReason.AddonShown }));
       scheduler.enqueue(npcReq);
 
       advanceTime(6000); // exceeds maxChatAgeMs
@@ -472,6 +552,9 @@ describe("AudioScheduler", () => {
       scheduler.handleDialogueEvent(
         makeDialogueEvent({ reason: DialogueEventReason.DialogueContextEnded }),
       );
+      expect(npcPlayer.currentRequest?.id).toBe(npcReq.id);
+      npcPlayer.completeNext();
+      await flush();
 
       expect(chatPlayer.currentRequest).toBeNull();
     });
@@ -594,6 +677,14 @@ describe("AudioScheduler", () => {
   });
 
   describe("Flavor lane", () => {
+    it("ignores flavor safely when no flavor player is available", () => {
+      const scheduler = new AudioScheduler(new FakePlayer(), new FakePlayer(), [], {
+        flavorPoolSize: 0,
+      });
+      expect(() => scheduler.enqueue(makeRequest({ audioClass: "flavor" }))).not.toThrow();
+      expect(scheduler.activeFlavorCount).toBe(0);
+    });
+
     it("starts flavor immediately", () => {
       const { scheduler, flavorPlayers } = makeScheduler();
       const req = makeRequest({ audioClass: "flavor" });
@@ -663,6 +754,151 @@ describe("AudioScheduler", () => {
   });
 
   describe("Cancellation", () => {
+    it("keeps 100 pending NPC requests and rejects the newest on overflow", () => {
+      const npcPlayer = new FakePlayer();
+      const chatPlayer = new FakePlayer();
+      const scheduler = new AudioScheduler(npcPlayer, chatPlayer, [], { maxNpcQueue: 100 });
+      const first = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(first);
+      const pending = Array.from({ length: 101 }, () => makeRequest({ audioClass: "npc" }));
+      for (const request of pending) scheduler.enqueue(request);
+      expect(scheduler.npcQueueLength).toBe(100);
+      expect(scheduler.rejectedNpcCountValue).toBe(1);
+      expect(npcPlayer.currentRequest?.id).toBe(first.id);
+    });
+
+    it("TextToTalk NPC cancellation stops current and discards pending NPC only", () => {
+      const { scheduler, npcPlayer, chatPlayer } = makeScheduler();
+      const first = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(first);
+      scheduler.enqueue(makeRequest({ audioClass: "npc" }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      scheduler.cancel("npc");
+      expect(npcPlayer.currentRequest).toBeNull();
+      expect(scheduler.npcQueueLength).toBe(0);
+      expect(chatPlayer.currentRequest).not.toBeNull();
+    });
+
+    it("interleave ignores sessions and limits chat to three consecutive jobs while NPC waits", async () => {
+      const { scheduler, chatPlayer, npcPlayer } = makeScheduler("interleave");
+      scheduler.handleDialogueEvent(makeDialogueEvent({ reason: DialogueEventReason.AddonShown }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      const npc = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(npc);
+      for (let i = 0; i < 4; i++) {
+        expect(chatPlayer.currentRequest).not.toBeNull();
+        chatPlayer.completeNext();
+        await flush();
+      }
+      expect(npcPlayer.currentRequest?.id).toBe(npc.id);
+    });
+
+    it("does not count chats started before NPC work began against interleave's allowance", async () => {
+      const { scheduler, chatPlayer, npcPlayer } = makeScheduler("interleave");
+      const oldChat = makeRequest({ audioClass: "chat" });
+      scheduler.enqueue(oldChat);
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      const npc = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(npc);
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+
+      // The active chat started before NPC was waiting. Three later chats are allowed.
+      for (let i = 0; i < 4; i++) {
+        chatPlayer.completeNext();
+        await flush();
+      }
+      expect(npcPlayer.currentRequest?.id).toBe(npc.id);
+    });
+
+    it("gives queued chat a turn after each NPC while multiple NPCs wait", async () => {
+      const npcPlayer = new FakePlayer();
+      const chatPlayer = new FakePlayer();
+      const scheduler = new AudioScheduler(npcPlayer, chatPlayer, [], {
+        chatDuringDialogue: "interleave",
+        maxChatQueue: 10,
+      });
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
+      const chats = Array.from({ length: 5 }, () => makeRequest({ audioClass: "chat" }));
+      for (const chat of chats) scheduler.enqueue(chat);
+      const npc1 = makeRequest({ audioClass: "npc" });
+      const npc2 = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(npc1);
+      scheduler.enqueue(npc2);
+
+      // One already-playing chat wasn't started while NPCs waited. Three more may run first.
+      for (let i = 0; i < 4; i++) {
+        chatPlayer.completeNext();
+        await flush();
+      }
+      expect(npcPlayer.currentRequest?.id).toBe(npc1.id);
+      npcPlayer.completeNext();
+      await flush();
+      expect(chatPlayer.currentRequest?.id).toBe(chats[3].id);
+      expect(scheduler.npcQueueLength).toBe(1);
+      chatPlayer.completeNext();
+      await flush();
+      expect(chatPlayer.currentRequest?.id).toBe(chats[4].id);
+      chatPlayer.completeNext();
+      await flush();
+      expect(npcPlayer.currentRequest?.id).toBe(npc2.id);
+    });
+
+    it("does not expire queued chat in interleave mode", async () => {
+      const { scheduler, chatPlayer, advanceTime } = makeScheduler("interleave");
+      const first = makeRequest({ audioClass: "chat" });
+      const second = makeRequest({ audioClass: "chat" });
+      scheduler.enqueue(first);
+      scheduler.enqueue(second);
+      advanceTime(6000);
+      chatPlayer.completeNext();
+      await flush();
+      expect(chatPlayer.currentRequest?.id).toBe(second.id);
+    });
+
+    it("wakes a blocked queue when switching to interleave and preserves interrupted chat FIFO priority", async () => {
+      const { scheduler, chatPlayer, npcPlayer, setMode } = makeScheduler("interrupt");
+      const interrupted = makeRequest({ audioClass: "chat" });
+      const queued = makeRequest({ audioClass: "chat" });
+      scheduler.enqueue(interrupted);
+      scheduler.handleDialogueEvent(makeDialogueEvent({ reason: DialogueEventReason.AddonShown }));
+      scheduler.enqueue(queued);
+      const npc1 = makeRequest({ audioClass: "npc" });
+      const npc2 = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(npc1);
+      scheduler.enqueue(npc2);
+      expect(chatPlayer.currentRequest).toBeNull();
+      expect(npcPlayer.currentRequest?.id).toBe(npc1.id);
+
+      setMode("interleave");
+      expect(npcPlayer.currentRequest?.id).toBe(npc1.id);
+      npcPlayer.completeNext();
+      await flush();
+      expect(chatPlayer.currentRequest?.id).toBe(interrupted.id);
+
+      // Updating the setting while a clip is active must not preempt that clip.
+      setMode("finish-current");
+      expect(chatPlayer.currentRequest?.id).toBe(interrupted.id);
+      chatPlayer.completeNext();
+      await flush();
+      expect(npcPlayer.currentRequest?.id).toBe(npc2.id);
+      npcPlayer.completeNext();
+      await flush();
+      scheduler.handleDialogueEvent(
+        makeDialogueEvent({
+          eventType: IpcEventType.NpcDialogueSessionEnded,
+          reason: DialogueEventReason.DialogueContextEnded,
+        }),
+      );
+      await flush();
+      expect(chatPlayer.currentRequest?.id).toBe(queued.id);
+    });
+
     it("cancel('npc') stops NPC only", () => {
       const { scheduler, npcPlayer, chatPlayer } = makeScheduler();
       scheduler.enqueue(makeRequest({ audioClass: "npc" }));
@@ -712,6 +948,8 @@ describe("AudioScheduler", () => {
 
     it("cancel('all') stops everything", () => {
       const { scheduler, npcPlayer, chatPlayer } = makeScheduler();
+      scheduler.handleDialogueEvent(makeDialogueEvent({ reason: DialogueEventReason.AddonShown }));
+      const protectedSession = scheduler.activeDialogueSessionId;
       scheduler.enqueue(makeRequest({ audioClass: "npc" }));
       scheduler.enqueue(makeRequest({ audioClass: "chat" }));
       scheduler.enqueue(makeRequest({ audioClass: "flavor" }));
@@ -723,18 +961,14 @@ describe("AudioScheduler", () => {
       expect(scheduler.chatQueueLength).toBe(0);
       expect(scheduler.interruptedChatRequest).toBeNull();
       expect(scheduler.activeFlavorCount).toBe(0);
+      expect(scheduler.activeDialogueSessionId).toBe(protectedSession);
     });
 
-    it("repeated cancellation is harmless", () => {
+    it("reset clears dialogue protection after stopping all audio", () => {
       const { scheduler } = makeScheduler();
-
-      scheduler.cancel("all");
-      scheduler.cancel("all");
-      scheduler.cancel("npc");
-      scheduler.cancel("chat");
-      scheduler.cancel("flavor");
-
-      // no crash
+      scheduler.handleDialogueEvent(makeDialogueEvent({ reason: DialogueEventReason.AddonShown }));
+      scheduler.reset();
+      expect(scheduler.activeDialogueSessionId).toBeNull();
     });
   });
 
@@ -746,10 +980,10 @@ describe("AudioScheduler", () => {
 
       scheduler.enqueue(req1);
 
-      // capture the original playback then replace it
       scheduler.enqueue(req2);
+      scheduler.skipCurrent();
 
-      // complete the old NPC (should be harmless)
+      // A late completion after actual cancellation cannot clear the replacement.
       npcPlayer.complete(req1.id);
       await flush();
 
@@ -771,21 +1005,20 @@ describe("AudioScheduler", () => {
     });
   });
 
-  describe("Job state invariant", () => {
-    it("each job exists in exactly one state after enqueue", () => {
-      const { scheduler } = makeScheduler();
+  describe("Skip current", () => {
+    it("skips only the active foreground clip and advances NPC FIFO", async () => {
+      const { scheduler, npcPlayer, chatPlayer } = makeScheduler();
+      const first = makeRequest({ audioClass: "npc" });
+      const second = makeRequest({ audioClass: "npc" });
+      scheduler.enqueue(first);
+      scheduler.enqueue(second);
+      scheduler.enqueue(makeRequest({ audioClass: "chat" }));
 
-      const npcReq = makeRequest({ audioClass: "npc" });
-      const chat1 = makeRequest({ audioClass: "chat" });
-      const chat2 = makeRequest({ audioClass: "chat" });
-      const flavorReq = makeRequest({ audioClass: "flavor" });
+      scheduler.skipCurrent();
+      await flush();
 
-      scheduler.enqueue(npcReq);
-      scheduler.enqueue(chat1);
-      scheduler.enqueue(chat2);
-      scheduler.enqueue(flavorReq);
-
-      // No crash from invariant assertion
+      expect(npcPlayer.currentRequest?.id).toBe(second.id);
+      expect(chatPlayer.currentRequest).toBeNull();
     });
   });
 });

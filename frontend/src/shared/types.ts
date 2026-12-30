@@ -6,9 +6,12 @@ export interface LogLine {
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected";
 
+export type ChatDuringDialogue = "finish-current" | "interleave" | "interrupt";
+
 export interface SpeechSettingsDocument {
   revision: number | null;
   speakingRate: number;
+  chatDuringDialogue: ChatDuringDialogue;
   voiceOverrides: Record<string, string>;
   lexicon: Array<{ term: string; pronunciation: string }>;
 }

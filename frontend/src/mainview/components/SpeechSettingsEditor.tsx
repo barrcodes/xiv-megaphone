@@ -43,6 +43,7 @@ interface LexiconRow {
 
 interface FormValues {
   speakingRate: number;
+  chatDuringDialogue: SpeechSettingsDraft["chatDuringDialogue"];
   voiceOverrides: VoiceRow[];
   lexicon: LexiconRow[];
 }
@@ -50,6 +51,7 @@ interface FormValues {
 function formValuesFromDocument(settings: SpeechSettingsDocument): FormValues {
   return {
     speakingRate: settings.speakingRate,
+    chatDuringDialogue: settings.chatDuringDialogue ?? "finish-current",
     voiceOverrides: Object.entries(settings.voiceOverrides).map(([key, voice]) => ({ key, voice })),
     lexicon: settings.lexicon.map(({ term, pronunciation }) => ({ term, pronunciation })),
   };
@@ -121,6 +123,7 @@ function SpeechSettingsAccountEditor({
   const form = useForm<FormValues>({
     defaultValues: {
       speakingRate: 1.25,
+      chatDuringDialogue: "finish-current",
       voiceOverrides: [],
       lexicon: [],
     },
@@ -609,6 +612,40 @@ function SpeechSettingsAccountEditor({
                     {t("speechSettings.rateRange")}
                   </span>
                 </div>
+                <div className="space-y-2 border-t border-border/40 pt-4">
+                  <Label htmlFor="chat-during-dialogue">
+                    {t("speechSettings.chatDuringDialogue")}
+                  </Label>
+                  <Select
+                    value={form.watch("chatDuringDialogue")}
+                    onValueChange={(value: SpeechSettingsDraft["chatDuringDialogue"]) =>
+                      form.setValue("chatDuringDialogue", value, { shouldDirty: true })
+                    }
+                    disabled={!loaded}
+                  >
+                    <SelectTrigger
+                      id="chat-during-dialogue"
+                      aria-describedby="chat-during-dialogue-description"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(["finish-current", "interleave", "interrupt"] as const).map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {t(`speechSettings.chatDuringDialogueModes.${mode}`)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p
+                    id="chat-during-dialogue-description"
+                    className="text-xs text-muted-foreground"
+                  >
+                    {t(
+                      `speechSettings.chatDuringDialogueDescriptions.${form.watch("chatDuringDialogue")}`,
+                    )}
+                  </p>
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -798,6 +835,10 @@ function SpeechSettingsAccountEditor({
             </p>
             <p className="mt-2">
               {t("speechSettings.speakingRate")}: {conflict.speakingRate}×
+            </p>
+            <p className="mt-1">
+              {t("speechSettings.chatDuringDialogue")}:{" "}
+              {t(`speechSettings.chatDuringDialogueModes.${conflict.chatDuringDialogue}`)}
             </p>
             <ul className="mt-1 list-inside list-disc">
               {Object.entries(conflict.voiceOverrides).map(([key, voice]) => (

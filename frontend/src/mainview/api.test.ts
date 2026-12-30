@@ -105,6 +105,25 @@ describe("plan portal action API", () => {
 });
 
 describe("speech settings API", () => {
+  it("defaults the chat mode when reading a document from an older backend", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          revision: 2,
+          speakingRate: 1.25,
+          voiceOverrides: {},
+          lexicon: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const { getSpeechSettings } = await import("./api");
+    await expect(getSpeechSettings("user-1")).resolves.toMatchObject({
+      revision: 2,
+      chatDuringDialogue: "finish-current",
+    });
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.mocked(supabase.auth.getSession).mockResolvedValue({
@@ -165,6 +184,7 @@ describe("speech settings API", () => {
           JSON.stringify({
             revision: 1,
             speakingRate: 1.25,
+            chatDuringDialogue: "finish-current",
             voiceOverrides: {},
             lexicon: [],
           }),
@@ -172,7 +192,12 @@ describe("speech settings API", () => {
         ),
     );
     const { patchSpeechSettings } = await import("./api");
-    const draft = { speakingRate: 1.25, voiceOverrides: {}, lexicon: [] };
+    const draft = {
+      speakingRate: 1.25,
+      chatDuringDialogue: "finish-current" as const,
+      voiceOverrides: {},
+      lexicon: [],
+    };
 
     await patchSpeechSettings(draft, null, "user-1");
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({

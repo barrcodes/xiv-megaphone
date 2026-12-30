@@ -30,7 +30,7 @@ See [automatic import](../frontend/speech-settings.md).
 | `onConnectionChanged` | `ConnectionStatus` | Connection state changed |
 | `onLogLine` | `LogLine` | New log entry |
 | `createStream` | `PlaybackRequest` | TTS stream request with audio class and metadata |
-| `cancelStream` | `CancelScopePayload` | Cancel playback with scope (`"npc"`, `"chat"`, `"flavor"`, `"all"`) |
+| `cancelStream` | `CancelScopePayload` | Cancel playback with scope (`"npc"`, `"chat"`, `"flavor"`, `"all"`); plugin `"npc"` cancellation stops current NPC and discards pending NPC lines |
 | `dialogueEvent` | `DialogueEvent` | Dialogue session lifecycle event |
 | `authCallback` | `AuthCallbackData` | OAuth callback received |
 | `checkoutComplete` | — | Payment provider checkout finished |

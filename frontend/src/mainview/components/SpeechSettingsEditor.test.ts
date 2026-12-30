@@ -12,6 +12,7 @@ import {
 describe("speech settings form validation", () => {
   const base = {
     speakingRate: 1.25,
+    chatDuringDialogue: "finish-current" as const,
     voiceOverrides: [{ key: "Ysayle", voice: "Sparda" }],
     lexicon: [{ term: "Ishgard", pronunciation: "Ish-gard" }],
   };
@@ -21,6 +22,7 @@ describe("speech settings form validation", () => {
       error: null,
       draft: {
         speakingRate: 1.25,
+        chatDuringDialogue: "finish-current",
         voiceOverrides: { Ysayle: "Sparda" },
         lexicon: [{ term: "Ishgard", pronunciation: "Ish-gard" }],
       },
@@ -73,6 +75,7 @@ describe("speech settings refresh handling", () => {
   const baseline = {
     revision: 3,
     speakingRate: 1.25,
+    chatDuringDialogue: "finish-current" as const,
     voiceOverrides: { Ysayle: "Sparda" },
     lexicon: [{ term: "Ishgard", pronunciation: "Ish-gard" }],
   };
@@ -83,6 +86,7 @@ describe("speech settings refresh handling", () => {
       shouldAdoptSpeechSettingsRefresh(
         {
           speakingRate: 1.25,
+          chatDuringDialogue: "finish-current" as const,
           voiceOverrides: { Ysayle: "Sparda" },
           lexicon: [{ term: "Ishgard", pronunciation: "Ish-gard" }],
         },
@@ -95,6 +99,7 @@ describe("speech settings refresh handling", () => {
   it("does not reset on unchanged revisions and keeps dirty drafts on new revisions", () => {
     const pristineDraft = {
       speakingRate: 1.25,
+      chatDuringDialogue: "finish-current" as const,
       voiceOverrides: { Ysayle: "Sparda" },
       lexicon: [{ term: "Ishgard", pronunciation: "Ish-gard" }],
     };
@@ -103,6 +108,7 @@ describe("speech settings refresh handling", () => {
       shouldAdoptSpeechSettingsRefresh(
         {
           speakingRate: 1.5,
+          chatDuringDialogue: "finish-current" as const,
           voiceOverrides: { Ysayle: "Sparda" },
           lexicon: [{ term: "Ishgard", pronunciation: "Ish-gard" }],
         },
@@ -127,6 +133,7 @@ describe("speech settings refresh handling", () => {
   it("treats lexicon and voice order from the server as semantically unchanged", () => {
     const localDraft = {
       speakingRate: 1.5,
+      chatDuringDialogue: "finish-current" as const,
       voiceOverrides: { Ysayle: "Sparda", Alphinaud: "Victoria" },
       lexicon: [
         { term: "Zadnor", pronunciation: "Zad-nor" },
@@ -136,6 +143,7 @@ describe("speech settings refresh handling", () => {
     const serverDocument = {
       revision: 4,
       speakingRate: 1.5,
+      chatDuringDialogue: "finish-current" as const,
       voiceOverrides: { Alphinaud: "Victoria", Ysayle: "Sparda" },
       lexicon: [
         { term: "Ishgard", pronunciation: "Ish-gard" },
@@ -152,6 +160,19 @@ describe("speech settings refresh handling", () => {
       true,
     );
     expect(shouldAdoptSpeechSettingsRefresh(localDraft, serverDocument)).toBe(true);
+  });
+
+  it("treats a chat-during-dialogue change as a distinct revisioned draft", () => {
+    const localDraft = {
+      speakingRate: baseline.speakingRate,
+      chatDuringDialogue: "interrupt" as const,
+      voiceOverrides: baseline.voiceOverrides,
+      lexicon: baseline.lexicon,
+    };
+    expect(areSpeechSettingsDraftsEqual(localDraft, baseline)).toBe(false);
+    expect(
+      shouldAdoptSpeechSettingsRefresh(localDraft, baseline, { ...baseline, revision: 4 }),
+    ).toBe(false);
   });
 });
 

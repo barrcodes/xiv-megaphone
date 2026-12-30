@@ -5,6 +5,7 @@ describe("speech settings store revision ordering", () => {
   const saved = {
     revision: 7,
     speakingRate: 1.4,
+    chatDuringDialogue: "finish-current" as const,
     voiceOverrides: {},
     lexicon: [],
   };
@@ -16,6 +17,7 @@ describe("speech settings store revision ordering", () => {
       ...saved,
       revision: null,
       speakingRate: 1.25,
+      chatDuringDialogue: "finish-current" as const,
     });
     expect(useStore.getState().speechSettings).toEqual(saved);
     useStore.getState().clearSpeechSettings();

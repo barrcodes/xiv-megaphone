@@ -94,13 +94,17 @@ export const App: React.FC = () => {
     <TooltipProvider>
       <QueryClientProvider client={queryClient}>
         <div className="flex h-full overflow-hidden mesh-bg text-foreground">
-          <AudioPlayer />
           <Sidebar />
-          <div className="flex-1 overflow-y-auto">
-            <div className={showSpeechSettings ? "" : "hidden"}>
-              <SpeechSettingsEditor active={showSpeechSettings} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <main className="min-h-0 flex-1 overflow-y-auto">
+              <div className={showSpeechSettings ? "" : "hidden"}>
+                <SpeechSettingsEditor active={showSpeechSettings} />
+              </div>
+              {!showSpeechSettings && <Outlet />}
+            </main>
+            <div className="shrink-0">
+              <AudioPlayer />
             </div>
-            {!showSpeechSettings && <Outlet />}
           </div>
         </div>
       </QueryClientProvider>

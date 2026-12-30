@@ -1,10 +1,13 @@
 # Speech Settings
 
 The desktop home page has three tabs for the signed-in account: **General**
-(speaking rate), **Voice Changes**, and **Lexicon**. Add new entries below the
-list on either list tab. All three tabs share one draft that saves automatically.
+(speaking rate and chat handling during dialogue), **Voice Changes**, and
+**Lexicon**. Add new entries below the list on either list tab. All three tabs
+share one draft that saves automatically.
 Volume, plugin port, and startup behavior remain device-local. The starting
 speaking rate is 1.25×; voice changes and lexicon entries start empty.
+Chat during dialogue defaults to finishing the active chat message before giving
+NPC dialogue priority.
 
 ## Sync and save
 
@@ -16,7 +19,15 @@ Incomplete entries stay in the draft. If another computer has saved a newer
 revision, the application keeps the draft and asks the user to review before
 retrying. Playback requests send the dialogue and speaker metadata;
 the server uses the account's saved voice changes and lexicon. Speaking rate
-controls local audio playback.
+controls local audio playback. The account-level **Chat during dialogue**
+preference follows the account across devices and has three policies:
+
+- **Finish current chat message** lets an active chat message finish, then
+  prioritizes NPC dialogue and holds remaining chat until the NPC dialogue ends.
+- **Interleave messages** allows queued chat to play before or between NPC lines
+  without interrupting them.
+- **Interrupt chat immediately** lets NPC dialogue immediately cut off chat;
+  remaining chat waits until the NPC dialogue ends.
 
 Choose a voice by its display name, such as Sparda or Victoria. The server
 maps that name to the provider's voice ID when preparing audio. Use the play

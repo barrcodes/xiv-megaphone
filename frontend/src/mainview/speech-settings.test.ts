@@ -18,6 +18,7 @@ import { refreshSpeechSettings } from "./speech-settings";
 const missingRow = {
   revision: null,
   speakingRate: 1.25,
+  chatDuringDialogue: "finish-current" as const,
   voiceOverrides: {},
   lexicon: [],
 };
@@ -26,6 +27,7 @@ const legacyCustom = {
   kind: "custom" as const,
   settings: {
     speakingRate: 1.5,
+    chatDuringDialogue: "finish-current" as const,
     voiceOverrides: { Ysayle: "Voice" },
     lexicon: [{ term: "Ishgard", pronunciation: "Ish-gard" }],
   },

@@ -1,4 +1,14 @@
 export const ja = {
+  playback: {
+    controls: "再生コントロール",
+    npcRemaining: "NPC待機中: {{count}}",
+    skipCurrent: "再生中をスキップ",
+    clearNpcQueue: "NPCキューをクリア",
+    stopAll: "すべて停止",
+    npcQueueFull: "NPC再生キューがいっぱいです。{{count}}件の最新セリフは追加されませんでした。",
+    npcQueueMissed:
+      "再生キューがいっぱいだったため、NPCのセリフを{{count}}件再生できませんでした。",
+  },
   common: {
     cancel: "キャンセル",
     close: "閉じる",
@@ -176,6 +186,18 @@ export const ja = {
     loadFailed: "音声設定を読み込めませんでした。",
     retryLoad: "再試行",
     speakingRate: "読み上げ速度",
+    chatDuringDialogue: "会話中のチャット音声",
+    chatDuringDialogueModes: {
+      "finish-current": "現在のチャットメッセージを最後まで再生",
+      interleave: "メッセージを交互に再生",
+      interrupt: "チャットをすぐに中断",
+    },
+    chatDuringDialogueDescriptions: {
+      "finish-current":
+        "再生中のチャットを最後まで再生してからNPC会話を優先し、会話が終わるまで残りのチャットを保留します。",
+      interleave: "NPCの台詞を中断せず、台詞の前後に待機中のチャットを再生できます。",
+      interrupt: "NPC会話がチャットをすぐに中断し、残りのチャットは会話終了まで保留されます。",
+    },
     rateRange: "設定範囲：0.5倍〜2.0倍",
     voiceChanges: "キャラクターごとの音声",
     voiceDescription: "キャラクターに使用する音声を選択します。",

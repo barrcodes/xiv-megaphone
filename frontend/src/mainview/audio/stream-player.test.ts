@@ -24,6 +24,23 @@ let mockGainNode: {
   connect: ReturnType<typeof vi.fn>;
 };
 
+interface FakeAudioElement {
+  ended: boolean;
+  error: { code: number } | null;
+  play: ReturnType<typeof vi.fn>;
+  __dispatch: (event: string) => void;
+  __listenerCount: (event: string) => number;
+}
+
+function getLatestAudioElement(): FakeAudioElement {
+  const createElement = document.createElement as unknown as {
+    mock: { results: Array<{ value: FakeAudioElement }> };
+  };
+  const latest = createElement.mock.results.at(-1)?.value;
+  if (!latest) throw new Error("no fake audio element was created");
+  return latest;
+}
+
 beforeAll(() => {
   const fakeElementProto = () => {
     const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -32,6 +49,7 @@ beforeAll(() => {
       preload: "",
       src: "",
       ended: true,
+      error: null as { code: number } | null,
       preservesPitch: false,
       playbackRate: 1,
       defaultPlaybackRate: 1,
@@ -59,6 +77,10 @@ beforeAll(() => {
         );
       }),
       __listeners: listeners,
+      __dispatch: (event: string) => {
+        for (const handler of [...(listeners.get(event) ?? [])]) handler();
+      },
+      __listenerCount: (event: string) => listeners.get(event)?.length ?? 0,
     };
   };
   vi.stubGlobal("document", {
@@ -95,6 +117,7 @@ function makeRequest(overrides?: Partial<PlaybackRequest>): PlaybackRequest {
 function createFakeSourceBuffer() {
   let updating = false;
   let autoComplete = true;
+  let onAppend: (() => void) | null = null;
   const listeners = new Set<() => void>();
   const complete = () => {
     updating = false;
@@ -107,6 +130,7 @@ function createFakeSourceBuffer() {
     },
     appendBuffer: vi.fn((_data: BufferSource) => {
       updating = true;
+      onAppend?.();
       if (autoComplete) setTimeout(complete, 0);
     }),
     addEventListener: vi.fn((event: string, handler: () => void) => {
@@ -120,6 +144,9 @@ function createFakeSourceBuffer() {
     },
     __setAutoComplete(value: boolean) {
       autoComplete = value;
+    },
+    __setOnAppend(callback: () => void) {
+      onAppend = callback;
     },
     __dispatchUpdateEnd() {
       for (const listener of [...listeners]) listener();
@@ -247,7 +274,10 @@ describe("StreamPlayer", () => {
       deps.__ms.__open();
       await expect(first.finished).resolves.toEqual({ kind: "completed" });
 
-      deps.createStream = vi.fn(() => new Promise(() => {}));
+      deps.createStream = vi.fn(
+        () =>
+          new Promise<{ gain: number; reader: ReadableStreamDefaultReader<Uint8Array> }>(() => {}),
+      );
       const second = player.play(makeRequest({ id: "second" }));
       expect(events).toEqual(["complete"]);
       second.cancel();
@@ -412,9 +442,11 @@ describe("StreamPlayer", () => {
       }) => void;
       deps.createStream = vi.fn(
         () =>
-          new Promise((resolve) => {
-            resolveStream = resolve;
-          }),
+          new Promise<{ gain: number; reader: ReadableStreamDefaultReader<Uint8Array> }>(
+            (resolve) => {
+              resolveStream = resolve;
+            },
+          ),
       );
       const player = new StreamPlayer(deps);
       const pb = player.play(makeRequest());
@@ -472,6 +504,109 @@ describe("StreamPlayer", () => {
   });
 
   describe("error handling", () => {
+    it("settles errored when HTMLAudioElement.play rejects", async () => {
+      const reader = createFakeReader();
+      deps.createStream = vi.fn(() => Promise.resolve({ gain: 1, reader: reader as never }));
+      const player = new StreamPlayer(deps);
+      const playback = player.play(makeRequest());
+      const audio = getLatestAudioElement();
+      const error = new Error("play was blocked");
+      audio.play = vi.fn(() => Promise.reject(error));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      deps.__ms.__open();
+
+      await expect(playback.finished).resolves.toEqual({ kind: "errored", error });
+      expect(reader.cancel).toHaveBeenCalledTimes(1);
+      expect(deps.revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(audio.__listenerCount("playing")).toBe(0);
+    });
+
+    it("appends the first chunk while the HTMLAudioElement.play promise is pending", async () => {
+      const reader = createFakeReader();
+      deps.createStream = vi.fn(() => Promise.resolve({ gain: 1, reader: reader as never }));
+      const player = new StreamPlayer(deps);
+      const playback = player.play(makeRequest());
+      const audio = getLatestAudioElement();
+      let resolvePlay!: () => void;
+      audio.play = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolvePlay = resolve;
+          }),
+      );
+      deps.__ms.__sb.__setOnAppend(() => resolvePlay());
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      deps.__ms.__open();
+
+      await expect(playback.finished).resolves.toEqual({ kind: "completed" });
+      expect(deps.__ms.__sb.appendBuffer).toHaveBeenCalledTimes(1);
+      expect(audio.play).toHaveBeenCalledTimes(1);
+    });
+
+    it("settles errored on a media element error while waiting for ended", async () => {
+      const reader = {
+        read: vi.fn(() => Promise.resolve({ done: true, value: undefined as never })),
+        cancel: vi.fn(() => Promise.resolve()),
+        releaseLock: vi.fn(),
+        closed: Promise.resolve(),
+      };
+      deps.createStream = vi.fn(() => Promise.resolve({ gain: 1, reader: reader as never }));
+      const player = new StreamPlayer(deps);
+      const playback = player.play(makeRequest());
+      const audio = getLatestAudioElement();
+      audio.ended = false;
+      audio.play = vi.fn(() => Promise.resolve());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      deps.__ms.__open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(deps.__ms.endOfStream).toHaveBeenCalledTimes(1);
+
+      audio.error = { code: 3 };
+      audio.__dispatch("error");
+
+      await expect(playback.finished).resolves.toMatchObject({
+        kind: "errored",
+        error: new Error("Audio element playback failed (media error 3)"),
+      });
+      expect(reader.cancel).toHaveBeenCalledTimes(1);
+      expect(deps.revokeObjectURL).toHaveBeenCalledTimes(1);
+    });
+
+    it("settles media errors and cancels a reader with a pending read", async () => {
+      let finishRead!: (value: { done: boolean; value?: Uint8Array }) => void;
+      const cancel = vi.fn(() => {
+        finishRead({ done: true });
+        return Promise.resolve();
+      });
+      const reader = {
+        read: vi.fn(
+          () =>
+            new Promise<{ done: boolean; value?: Uint8Array }>((resolve) => {
+              finishRead = resolve;
+            }),
+        ),
+        cancel,
+        releaseLock: vi.fn(),
+        closed: Promise.resolve(),
+      };
+      deps.createStream = vi.fn(() => Promise.resolve({ gain: 1, reader: reader as never }));
+      const player = new StreamPlayer(deps);
+      const playback = player.play(makeRequest());
+      const audio = getLatestAudioElement();
+      audio.play = vi.fn(() => Promise.resolve());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      deps.__ms.__open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      audio.error = { code: 4 };
+      audio.__dispatch("error");
+
+      await expect(playback.finished).resolves.toMatchObject({ kind: "errored" });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(deps.revokeObjectURL).toHaveBeenCalledTimes(1);
+    });
+
     it("resolves as errored when createStream fails", async () => {
       const err = new Error("stream creation failed");
       deps.createStream = vi.fn(() => Promise.reject(err));

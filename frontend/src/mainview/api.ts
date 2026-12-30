@@ -52,7 +52,10 @@ export class SpeechSettingsConflictError extends Error {
 export async function getSpeechSettings(accountId: string): Promise<SpeechSettingsDocument> {
   const res = await authFetch(`${env.VITE_BACKEND_URL}/me/speech-settings`, {}, accountId);
   if (!res.ok) throw new Error(`Failed to fetch speech settings: ${res.status}`);
-  return res.json();
+  const settings: Omit<SpeechSettingsDocument, "chatDuringDialogue"> & {
+    chatDuringDialogue?: SpeechSettingsDocument["chatDuringDialogue"];
+  } = await res.json();
+  return { ...settings, chatDuringDialogue: settings.chatDuringDialogue ?? "finish-current" };
 }
 
 export async function getSpeechVoices(accountId: string): Promise<string[]> {

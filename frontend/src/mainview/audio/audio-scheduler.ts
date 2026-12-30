@@ -1,6 +1,7 @@
 import { env } from "../../shared/env";
 import type { CancelScope, DialogueEvent, PlaybackRequest } from "../../shared/playback";
 import { IpcEventType } from "../../shared/playback";
+import type { ChatDuringDialogue } from "../../shared/types";
 
 export type StreamPlayerResult =
   | { kind: "completed" }
@@ -18,20 +19,13 @@ export interface IPlayer {
   cancel(): void;
 }
 
-export type JobState = "active" | "interrupted" | "queued" | "finished" | "discarded";
-
 interface ActiveJob {
   request: PlaybackRequest;
   playback: StreamPlayback;
   resumeAttempts: number;
 }
 
-interface QueuedJob {
-  request: PlaybackRequest;
-  enteredAt: number;
-}
-
-interface InterruptedJob {
+interface QueuedChat {
   request: PlaybackRequest;
   enteredAt: number;
   resumeAttempts: number;
@@ -49,7 +43,10 @@ export interface SchedulerOptions {
   maxChatAgeMs: number;
   maxChatResumeAttempts: number;
   flavorPoolSize: number;
+  maxNpcQueue: number;
   now?: () => number;
+  chatDuringDialogue?: ChatDuringDialogue;
+  onChange?: () => void;
 }
 
 const DEFAULT_OPTIONS: SchedulerOptions = {
@@ -57,6 +54,8 @@ const DEFAULT_OPTIONS: SchedulerOptions = {
   maxChatAgeMs: 30_000,
   maxChatResumeAttempts: 3,
   flavorPoolSize: 3,
+  maxNpcQueue: 100,
+  chatDuringDialogue: "finish-current",
   now: () => Date.now(),
 };
 
@@ -65,16 +64,21 @@ export class AudioScheduler {
   private chatPlayer: IPlayer;
   private flavorPlayers: IPlayer[];
   private opts: Required<SchedulerOptions>;
-
   private activeNpc: ActiveJob | null = null;
-  private activeDialogueSession: {
-    sessionId: string;
-    source: string;
-  } | null = null;
+  private activeDialogueSession: { sessionId: string; source: string } | null = null;
   private activeChat: ActiveJob | null = null;
-  private interruptedChat: InterruptedJob | null = null;
-  private chatQueue: QueuedJob[] = [];
+  private interruptedChat: {
+    request: PlaybackRequest;
+    resumeAttempts: number;
+    enteredAt: number;
+  } | null = null;
+  private chatQueue: QueuedChat[] = [];
+  private npcQueue: PlaybackRequest[] = [];
   private activeFlavor: FlavorSlot[] = [];
+  private interleaveChatsWhileNpcWaiting = 0;
+  private rejectedNpcCount = 0;
+  private lastUiSignature = "";
+  private chatDuringDialogue: ChatDuringDialogue;
 
   constructor(
     npcPlayer: IPlayer,
@@ -86,319 +90,301 @@ export class AudioScheduler {
     this.chatPlayer = chatPlayer;
     this.flavorPlayers = flavorPlayers;
     this.opts = { ...DEFAULT_OPTIONS, ...opts } as Required<SchedulerOptions>;
+    this.chatDuringDialogue = this.opts.chatDuringDialogue;
   }
 
   get activeDialogueSessionId(): string | null {
     return this.activeDialogueSession?.sessionId ?? null;
   }
-
   get chatQueueLength(): number {
     return this.chatQueue.length;
   }
-
+  get npcQueueLength(): number {
+    return this.npcQueue.length;
+  }
+  get rejectedNpcCountValue(): number {
+    return this.rejectedNpcCount;
+  }
+  get npcQueueFull(): boolean {
+    return this.npcQueue.length >= this.opts.maxNpcQueue && this.rejectedNpcCount > 0;
+  }
+  get activeFlavorCount(): number {
+    return this.activeFlavor.length;
+  }
+  get currentRequest(): PlaybackRequest | null {
+    return this.activeNpc?.request ?? this.activeChat?.request ?? null;
+  }
+  get hasActiveNpc(): boolean {
+    return this.activeNpc !== null;
+  }
   get interruptedChatRequest(): PlaybackRequest | null {
     return this.interruptedChat?.request ?? null;
   }
 
-  get activeFlavorCount(): number {
-    return this.activeFlavor.length;
-  }
-
   enqueue(request: PlaybackRequest): void {
-    switch (request.audioClass) {
-      case "npc":
-        this.enqueueNpc(request);
-        break;
-      case "chat":
-        this.enqueueChat(request);
-        break;
-      case "flavor":
-        this.enqueueFlavor(request);
-        break;
+    if (request.audioClass === "npc") {
+      if (
+        this.activeNpc?.request.id !== request.id &&
+        !this.npcQueue.some((r) => r.id === request.id)
+      ) {
+        if (this.npcQueue.length < this.opts.maxNpcQueue) this.npcQueue.push(request);
+        else this.rejectedNpcCount += 1;
+      }
+      this.cancelFlavor();
+      if (this.chatDuringDialogue === "interrupt" && this.activeChat) this.interruptActiveChat();
+      this.pump();
+    } else if (request.audioClass === "chat") {
+      if (
+        this.activeChat?.request.id !== request.id &&
+        !this.chatQueue.some((r) => r.request.id === request.id)
+      ) {
+        if (this.chatQueue.length >= this.opts.maxChatQueue) this.chatQueue.shift();
+        this.chatQueue.push({ request, enteredAt: this.opts.now(), resumeAttempts: 0 });
+      }
+      this.pump();
+    } else {
+      this.enqueueFlavor(request);
     }
-    this.assertInvariant();
+    this.changed();
   }
 
   handleDialogueEvent(event: DialogueEvent): void {
-    switch (event.eventType) {
-      case IpcEventType.NpcDialogueSessionStarted:
-        this.handleSessionStart(event);
-        break;
-      case IpcEventType.NpcDialogueSessionEnded:
-        this.handleSessionEnd(event);
-        break;
+    if (event.eventType === IpcEventType.NpcDialogueSessionStarted) {
+      if (event.sessionId && this.activeDialogueSession?.sessionId !== event.sessionId) {
+        this.activeDialogueSession = { sessionId: event.sessionId, source: event.source };
+        if (this.chatDuringDialogue === "interrupt" && this.activeChat) this.interruptActiveChat();
+      }
+    } else if (
+      event.eventType === IpcEventType.NpcDialogueSessionEnded &&
+      this.activeDialogueSession?.sessionId === event.sessionId
+    ) {
+      this.activeDialogueSession = null;
     }
-    this.assertInvariant();
+    this.pump();
+    this.changed();
+  }
+
+  setChatDuringDialogue(mode: ChatDuringDialogue): void {
+    // pump() is a no-op while a clip is playing, so a setting edit only affects idle scheduling.
+    this.chatDuringDialogue = mode;
+    this.pump();
+    this.changed();
+  }
+
+  transportDisconnected(): void {
+    if (!this.activeDialogueSession) return;
+    this.activeDialogueSession = null;
+    this.pump();
+    this.changed();
   }
 
   cancel(scope: CancelScope): void {
-    switch (scope) {
-      case "npc":
-        this.cancelNpc();
-        break;
-      case "chat":
-        this.cancelChat();
-        break;
-      case "flavor":
-        this.cancelFlavor();
-        break;
-      case "all":
-        this.cancelNpc();
-        this.cancelChat();
-        this.cancelFlavor();
-        break;
+    if (scope === "npc" || scope === "all") this.clearNpc();
+    if (scope === "chat" || scope === "all") {
+      this.cancelActiveChat();
+      this.interruptedChat = null;
+      this.chatQueue = [];
     }
-    this.assertInvariant();
+    if (scope === "flavor" || scope === "all") this.cancelFlavor();
+    this.pump();
+    this.changed();
   }
 
-  private cancelNpc(): void {
+  reset(): void {
+    this.activeDialogueSession = null;
+    this.cancel("all");
+  }
+
+  skipCurrent(): void {
     if (this.activeNpc) {
       this.activeNpc.playback.cancel();
       this.activeNpc = null;
-    }
-  }
-
-  private cancelChat(): void {
-    if (this.activeChat) {
+    } else if (this.activeChat) {
       this.activeChat.playback.cancel();
       this.activeChat = null;
     }
-    if (this.interruptedChat) {
-      this.interruptedChat = null;
-    }
-    this.chatQueue = [];
+    this.pump();
+    this.clearRejectedNpcIfIdle();
+    this.changed();
   }
 
-  private cancelFlavor(): void {
-    for (const slot of this.activeFlavor) {
-      slot.playback.cancel();
-    }
-    this.activeFlavor = [];
+  private clearNpc(): void {
+    this.activeNpc?.playback.cancel();
+    this.activeNpc = null;
+    this.npcQueue = [];
+    this.interleaveChatsWhileNpcWaiting = 0;
+    this.rejectedNpcCount = 0;
   }
 
-  private enqueueNpc(request: PlaybackRequest): void {
-    if (this.activeNpc?.request.id === request.id) return;
-
-    this.cancelNpc();
-    this.cancelFlavor();
-
-    const playback = this.npcPlayer.play(request);
-    this.activeNpc = { request, playback, resumeAttempts: 0 };
-
-    this.watchNpcCompletion(playback);
-
-    if (this.activeChat) {
-      this.interruptActiveChat(this.activeChat);
-    }
+  private clearRejectedNpcIfIdle(): void {
+    if (!this.activeNpc && this.npcQueue.length === 0) this.rejectedNpcCount = 0;
   }
 
-  private watchNpcCompletion(playback: StreamPlayback): void {
-    const jobId = playback.jobId;
-    playback.finished.then(() => {
-      if (this.activeNpc?.playback.jobId !== jobId || this.activeNpc.playback !== playback) return;
-      this.activeNpc = null;
-      this.assertInvariant();
-    });
-  }
-
-  private enqueueChat(request: PlaybackRequest): void {
-    if (this.activeDialogueSession) {
-      this.enqueueChatInternal(request);
-      return;
-    }
-
-    if (!this.activeChat) {
-      this.startChat(request);
-      return;
-    }
-
-    this.enqueueChatInternal(request);
-  }
-
-  private startChat(request: PlaybackRequest, resumeAttempts = 0): void {
-    const playback = this.chatPlayer.play(request);
-    this.activeChat = { request, playback, resumeAttempts };
-
-    const jobId = playback.jobId;
-    playback.finished.then((result) => {
-      if (this.activeChat?.playback.jobId !== jobId || this.activeChat.playback !== playback)
-        return;
-      this.activeChat = null;
-
-      if (result.kind !== "cancelled" && this.interruptedChat) {
-        this.resumeInterruptedChat();
-      } else {
-        this.drainChatQueue();
-      }
-      this.assertInvariant();
-    });
-  }
-
-  private drainChatQueue(): void {
-    if (this.activeNpc || this.activeDialogueSession) return;
-    if (this.activeChat) return;
-
-    this.expireStaleChat();
-
-    if (this.interruptedChat) {
-      this.resumeInterruptedChat();
-      return;
-    }
-
-    const next = this.chatQueue.shift();
-    if (next) {
-      this.startChat(next.request);
-    }
-  }
-
-  private enqueueChatInternal(request: PlaybackRequest): void {
-    this.expireStaleChat();
-
-    if (this.chatQueue.length >= this.opts.maxChatQueue) {
-      this.chatQueue.shift();
-    }
-
-    this.chatQueue.push({
-      request,
-      enteredAt: this.opts.now(),
-    });
-  }
-
-  private interruptActiveChat(active: ActiveJob): void {
-    if (this.interruptedChat) {
-      this.interruptedChat = null;
-    }
-
-    this.interruptedChat = {
-      request: active.request,
-      enteredAt: this.opts.now(),
-      resumeAttempts: active.resumeAttempts,
-    };
-
-    active.playback.cancel();
+  private cancelActiveChat(): void {
+    this.activeChat?.playback.cancel();
     this.activeChat = null;
   }
 
-  private resumeInterruptedChat(): void {
-    if (!this.interruptedChat) return;
-    if (this.activeDialogueSession) return;
-
-    const job = this.interruptedChat;
-    this.interruptedChat = null;
-
-    const age = this.opts.now() - job.enteredAt;
-    if (age > this.opts.maxChatAgeMs) return;
-    if (job.resumeAttempts >= this.opts.maxChatResumeAttempts) return;
-
-    this.startChat(job.request, job.resumeAttempts + 1);
+  private interruptActiveChat(): void {
+    const active = this.activeChat;
+    if (!active) return;
+    this.activeChat = null;
+    if (active.resumeAttempts < this.opts.maxChatResumeAttempts) {
+      this.interruptedChat = {
+        request: active.request,
+        resumeAttempts: active.resumeAttempts,
+        enteredAt: this.opts.now(),
+      };
+    }
+    active.playback.cancel();
   }
 
-  private expireStaleChat(): void {
-    const now = this.opts.now();
-    this.chatQueue = this.chatQueue.filter((j) => now - j.enteredAt < this.opts.maxChatAgeMs);
-  }
-
-  private enqueueFlavor(request: PlaybackRequest): void {
-    if (this.activeNpc || this.activeDialogueSession) return;
-
-    const existing = this.activeFlavor.find((s) => s.request.id === request.id);
-    if (existing) return;
-
-    if (this.activeFlavor.length < this.opts.flavorPoolSize) {
-      const player = this.flavorPlayers.find(
-        (candidate) => !this.activeFlavor.some((slot) => slot.player === candidate),
+  private pump(): void {
+    if (this.activeChat || this.activeNpc) return;
+    const mode = this.chatDuringDialogue;
+    if (mode === "interleave" && this.interruptedChat) {
+      const interrupted = this.interruptedChat;
+      this.interruptedChat = null;
+      if (this.opts.maxChatQueue > 0) {
+        if (this.chatQueue.length >= this.opts.maxChatQueue) this.chatQueue.pop();
+        this.chatQueue.unshift({
+          request: interrupted.request,
+          enteredAt: interrupted.enteredAt,
+          resumeAttempts: interrupted.resumeAttempts + 1,
+        });
+      }
+    }
+    if (mode !== "interleave") {
+      const now = this.opts.now();
+      this.chatQueue = this.chatQueue.filter(
+        (entry) => now - entry.enteredAt <= this.opts.maxChatAgeMs,
       );
-      if (!player) return;
-      this.startFlavor(request, player);
+    }
+    if (mode === "interleave") {
+      if (
+        this.chatQueue.length &&
+        (this.npcQueue.length === 0 || this.interleaveChatsWhileNpcWaiting < 3)
+      ) {
+        const nextChat = this.chatQueue.shift();
+        if (nextChat) {
+          this.startChat(nextChat.request, nextChat.resumeAttempts);
+          if (this.npcQueue.length > 0) this.interleaveChatsWhileNpcWaiting += 1;
+        }
+        return;
+      }
+      if (this.npcQueue.length) {
+        this.startNextNpc();
+        return;
+      }
       return;
     }
 
-    const oldest = this.activeFlavor.reduce((a, b) => (a.startedAt <= b.startedAt ? a : b));
-    oldest.playback.cancel();
-    this.activeFlavor = this.activeFlavor.filter((s) => s !== oldest);
+    if (this.npcQueue.length) {
+      this.startNextNpc();
+      return;
+    }
+    if (this.activeDialogueSession) return;
+    if (this.interruptedChat) {
+      const interrupted = this.interruptedChat;
+      this.interruptedChat = null;
+      if (
+        this.opts.now() - interrupted.enteredAt <= this.opts.maxChatAgeMs &&
+        interrupted.resumeAttempts < this.opts.maxChatResumeAttempts
+      ) {
+        this.startChat(interrupted.request, interrupted.resumeAttempts + 1);
+        return;
+      }
+    }
+    const next = this.chatQueue.shift();
+    if (next) this.startChat(next.request, 0);
+  }
 
-    this.startFlavor(request, oldest.player);
+  private startNpc(request: PlaybackRequest): void {
+    this.interleaveChatsWhileNpcWaiting = 0;
+    const playback = this.npcPlayer.play(request);
+    this.activeNpc = { request, playback, resumeAttempts: 0 };
+    playback.finished.then(() => {
+      if (this.activeNpc?.playback !== playback) return;
+      this.activeNpc = null;
+      this.pump();
+      this.clearRejectedNpcIfIdle();
+      this.changed();
+    });
+  }
+
+  private startNextNpc(): void {
+    const nextNpc = this.npcQueue.shift();
+    if (nextNpc) this.startNpc(nextNpc);
+  }
+
+  private startChat(request: PlaybackRequest, resumeAttempts: number): void {
+    const playback = this.chatPlayer.play(request);
+    this.activeChat = { request, playback, resumeAttempts };
+    playback.finished.then(() => {
+      if (this.activeChat?.playback !== playback) return;
+      this.activeChat = null;
+      this.pump();
+      this.changed();
+    });
+  }
+
+  private enqueueFlavor(request: PlaybackRequest): void {
+    if (this.activeNpc || this.npcQueue.length || this.activeDialogueSession) return;
+    if (this.activeFlavor.some((s) => s.request.id === request.id)) return;
+    const player =
+      this.activeFlavor.length < this.opts.flavorPoolSize
+        ? this.flavorPlayers.find(
+            (candidate) => !this.activeFlavor.some((s) => s.player === candidate),
+          )
+        : null;
+    if (!player) {
+      if (this.activeFlavor.length === 0) return;
+      const oldest = this.activeFlavor.reduce((a, b) => (a.startedAt <= b.startedAt ? a : b));
+      oldest.playback.cancel();
+      this.activeFlavor = this.activeFlavor.filter((s) => s !== oldest);
+      this.startFlavor(request, oldest.player);
+      return;
+    }
+    this.startFlavor(request, player);
   }
 
   private startFlavor(request: PlaybackRequest, player: IPlayer): void {
     const playback = player.play(request);
-    const slot: FlavorSlot = {
-      request,
-      playback,
-      player,
-      startedAt: this.opts.now(),
-    };
+    const slot = { request, playback, player, startedAt: this.opts.now() };
     this.activeFlavor.push(slot);
-
-    const jobId = playback.jobId;
     playback.finished.then(() => {
-      this.activeFlavor = this.activeFlavor.filter(
-        (s) => s.playback.jobId !== jobId || s.playback !== playback,
-      );
-      this.assertInvariant();
+      this.activeFlavor = this.activeFlavor.filter((s) => s.playback !== playback);
+      this.changed();
     });
   }
 
-  private handleSessionStart(event: DialogueEvent): void {
-    if (this.activeDialogueSession?.sessionId === event.sessionId) return;
-
-    this.activeDialogueSession = {
-      sessionId: event.sessionId,
-      source: event.source,
-    };
-
-    if (this.activeChat) {
-      this.interruptActiveChat(this.activeChat);
-    }
+  private cancelFlavor(): void {
+    for (const slot of this.activeFlavor) slot.playback.cancel();
+    this.activeFlavor = [];
   }
 
-  private handleSessionEnd(event: DialogueEvent): void {
-    if (this.activeDialogueSession?.sessionId !== event.sessionId) return;
-
-    this.activeDialogueSession = null;
-
-    if (this.interruptedChat) {
-      this.resumeInterruptedChat();
-    } else {
-      this.drainChatQueue();
+  private changed(): void {
+    const current = this.currentRequest;
+    const signature = [
+      this.npcQueue.length,
+      this.rejectedNpcCount,
+      current?.id ?? "",
+      current?.audioClass ?? "",
+      this.activeNpc !== null,
+    ].join(":");
+    if (signature !== this.lastUiSignature) {
+      this.lastUiSignature = signature;
+      this.opts.onChange?.();
     }
-  }
-
-  private assertInvariant(): void {
     if (env.VITE_DEBUG) {
-      const jobIds = new Set<string>();
-      let count = 0;
-
-      if (this.activeNpc) {
-        jobIds.add(this.activeNpc.request.id);
-        count++;
-      }
-      if (this.activeChat) {
-        jobIds.add(this.activeChat.request.id);
-        count++;
-      }
-      if (this.interruptedChat) {
-        jobIds.add(this.interruptedChat.request.id);
-        count++;
-      }
-      for (const q of this.chatQueue) {
-        jobIds.add(q.request.id);
-        count++;
-      }
-      for (const s of this.activeFlavor) {
-        jobIds.add(s.request.id);
-        count++;
-      }
-
-      if (jobIds.size !== count) {
-        console.warn("Invariant violation: duplicate job IDs detected", {
-          activeNpc: this.activeNpc?.request.id,
-          activeChat: this.activeChat?.request.id,
-          interruptedChat: this.interruptedChat?.request.id,
-          chatQueue: this.chatQueue.map((q) => q.request.id),
-          activeFlavor: this.activeFlavor.map((s) => s.request.id),
-        });
-      }
+      const ids = [
+        this.activeNpc?.request.id,
+        this.activeChat?.request.id,
+        ...this.npcQueue.map((r) => r.id),
+        ...this.chatQueue.map((r) => r.request.id),
+      ].filter(Boolean);
+      if (new Set(ids).size !== ids.length)
+        console.warn("Invariant violation: duplicate scheduled playback IDs");
     }
   }
 }

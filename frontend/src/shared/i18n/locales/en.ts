@@ -1,4 +1,13 @@
 export const en = {
+  playback: {
+    controls: "Playback controls",
+    npcRemaining: "NPC queued: {{count}}",
+    skipCurrent: "Skip current",
+    clearNpcQueue: "Clear NPC queue",
+    stopAll: "Stop all",
+    npcQueueFull: "NPC playback queue is full. {{count}} newest line(s) were not queued.",
+    npcQueueMissed: "{{count}} NPC line(s) were missed while the playback queue was full.",
+  },
   common: {
     cancel: "Cancel",
     close: "Close",
@@ -180,6 +189,19 @@ export const en = {
     retryLoad: "Try again",
     speakingRate: "Speaking Rate",
     rateRange: "Range: 0.5× to 2.0×",
+    chatDuringDialogue: "Chat during dialogue",
+    chatDuringDialogueModes: {
+      "finish-current": "Finish current chat message",
+      interleave: "Interleave messages",
+      interrupt: "Interrupt chat immediately",
+    },
+    chatDuringDialogueDescriptions: {
+      "finish-current":
+        "Let the active chat message finish, then prioritize NPC dialogue and hold remaining chat until it ends.",
+      interleave: "Queued chat can play before or between NPC lines without interrupting them.",
+      interrupt:
+        "NPC dialogue immediately cuts off chat; remaining chat waits until dialogue ends.",
+    },
     voiceChanges: "Voice Changes",
     voiceDescription: "Choose a voice for a character.",
     addVoice: "Add voice",

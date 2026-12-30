@@ -15,8 +15,8 @@ Renderer (AudioPlayer)
     │
     └─ AudioScheduler (classification, queuing, interruption)
          │
-          ├─ npc → StreamPlayer (replacement)
-          ├─ chat → StreamPlayer (FIFO + interruption + resume)
+          ├─ npc → StreamPlayer (FIFO, 1 active + up to 100 pending)
+          ├─ chat → StreamPlayer (bounded FIFO + finish / interrupt / interleave policy)
           └─ flavor → StreamPlayer[n] (concurrent pool + eviction)
 ```
 
@@ -29,10 +29,10 @@ Renderer (AudioPlayer)
     - `"Event"` → validates and forwards via `PlaybackIpc.sendDialogueEvent()`; the renderer uses `EventType` (`NpcDialogueSessionStarted` or `NpcDialogueSessionEnded`) as the session lifecycle discriminator and does not infer lifecycle from numeric `EventReason` values
 3. **Renderer** `AudioPlayer` component receives the IPC events and forwards them to `AudioScheduler`
 4. **AudioScheduler** applies class-specific policies:
-    - **npc**: replaces any active NPC playback immediately, cancels active flavor, suppresses incoming flavor while active, and interrupts chat if active
-   - **chat**: maintains a FIFO queue; active chat is interrupted during NPC dialogue sessions and resumed when the session ends; respects queue size (10) and age (30s) limits with up to 3 resume attempts
+    - **npc**: plays one NPC line at a time, queues up to 100 pending lines FIFO (newest is rejected on overflow), and cancels active flavor
+    - **chat**: maintains a bounded FIFO queue (10). `finish-current` (default) finishes active chat before NPC and holds queued chat until the matching dialogue session ends and NPC backlog drains; `interrupt` restarts interrupted chat with the existing resume cap; `interleave` ignores dialogue sessions and alternates queued chat with NPC, allowing at most 3 consecutive chats while NPC work is waiting. Interleave chat has no age expiry.
     - **flavor**: maintains a concurrent pool (default 3) using the oldest-first eviction strategy when at capacity; flavor is discarded during NPC playback or dialogue sessions
-   - Dialogue session events (`NpcDialogueSessionStarted` and `NpcDialogueSessionEnded`) control chat suppression during NPC interactions
+    - Dialogue session start/end events use matching session IDs; a transport disconnect clears stale session protection without dropping queued NPC lines. Playback controls provide Skip current, Clear NPC queue, Stop all, and pending NPC count.
 5. **StreamPlayer** handles the actual audio lifecycle:
      - Requests an audio stream in account settings mode and reads MP3 data via `ReadableStreamDefaultReader`. The request preserves the raw `source`, normalized `audioClass`, and dialogue language metadata. The backend applies the account's lexicon and voice changes; the player applies the saved speaking rate locally.
    - Feeds chunks into a `MediaSource` with `audio/mpeg` source buffer
@@ -64,8 +64,8 @@ The frontend direct path retains the existing cancellation and billing semantics
 
 | Class | Policy | Concurrency | Interruption |
 |-------|--------|-------------|-------------|
-| `npc` | Replacement | 1 | Replaces old NPC; interrupts chat |
-| `chat` | FIFO queue | 1 | Interrupted during dialogue; auto-resumed |
+| `npc` | FIFO | 1 active + up to 100 pending | Incoming TextToTalk `Cancel` stops active NPC and clears pending NPC |
+| `chat` | Policy-controlled FIFO (10 max; 30s age except in interleave mode) | 1 foreground | Finish-current, interrupt/resume (capped), or fair interleave |
 | `flavor` | Pool + eviction | Pool size (3) | Oldest evicted when pool full |
 
 Classification currently has no approved flavor source. Optional auditory texture should be added explicitly rather than treating unknown sources as flavor.
@@ -74,12 +74,14 @@ Classification currently has no approved flavor source. Optional auditory textur
 
 | Event type | Action |
 |--------|--------|
-| `NpcDialogueSessionStarted` | Start dialogue session, interrupt active chat |
-| `NpcDialogueSessionEnded` | End session, resume interrupted chat |
+| `NpcDialogueSessionStarted` | Start dialogue session; interruption behavior follows chat policy |
+| `NpcDialogueSessionEnded` | Only the matching session ID ends the session; chat policy resumes scheduling |
+
+TextToTalk uses unique session IDs and emits start/end events for the same session. Wire `Cancel` messages are untargeted (no request or session ID). The renderer applies messages in receive order: a `Cancel` clears the active and pending NPC lane, and a later `Say` is handled as new NPC work. This receive-order behavior is the contract; the client adds no timing or reordering workaround. A dropped transport clears session suppression on disconnect without dropping queued NPC lines.
 
 ## Scoped Cancellation
 
-The `cancel()` API supports scope filtering: `"npc"`, `"chat"`, `"flavor"`, or `"all"`. WebSocket plugin `Cancel` messages use only the `"npc"` scope. Chat and flavor scopes remain available to internal callers, while renderer teardown may use `"all"`. Cancelling chat also clears the queue and interrupted job. Cancelling flavor evicts all active slots. NPC startup independently cancels active flavor as part of its priority policy.
+The `cancel()` API supports scope filtering: `"npc"`, `"chat"`, `"flavor"`, or `"all"`. WebSocket plugin `Cancel` messages use only the `"npc"` scope, stopping the active NPC and discarding pending NPC lines without ending a dialogue session. The Stop all control uses `"all"` and preserves dialogue-session protection; chat cancellation also clears the queue and interrupted job, while flavor cancellation evicts all active slots. Renderer teardown and account changes use the separate `reset()` operation, which also clears session protection. NPC arrival independently cancels active flavor.
 
 ## Stale Playback Protection
 
@@ -91,5 +93,5 @@ Each `StreamPlayer.play()` call increments a generation counter (`gen`). Async c
 - **Stream**: MP3 data is read incrementally and appended to the `MediaSource` buffer.
 - **Completion**: Reader EOF calls `MediaSource.endOfStream()`, but playback completes only after the audio element emits `ended`; buffered audio is not discarded at network EOF
 - **Cancel**: AbortController aborts the HTTP fetch; cleanup removes the audio element, revokes the object URL, and closes the AudioContext
-- **Error**: On failure, resolves as `{ kind: "errored", error }` or `{ kind: "cancelled" }` for AbortError
+- **Error**: A rejected `HTMLAudioElement.play()` or media-element error settles the job as `{ kind: "errored", error }`, aborts the stream, and lets the scheduler advance; intentional cancellation settles as `{ kind: "cancelled" }`
 - **Cleanup**: Audio element is paused, detached from the DOM, and its source is cleared; AudioContext is closed; Blob URL is revoked; OpenTelemetry trace is finalized

@@ -2,6 +2,7 @@ import type { SpeechSettingsDocument, SpeechSettingsDraft } from "../shared/type
 
 export interface SpeechSettingsFormValues {
   speakingRate: number;
+  chatDuringDialogue: SpeechSettingsDraft["chatDuringDialogue"];
   voiceOverrides: Array<{ key: string; voice: string }>;
   lexicon: Array<{ term: string; pronunciation: string }>;
 }
@@ -24,7 +25,7 @@ export function speechSettingsDraftSignature(draft: SpeechSettingsDraft | null):
   const lexicon = [...draft.lexicon]
     .sort((left, right) => (left.term < right.term ? -1 : left.term > right.term ? 1 : 0))
     .map(({ term, pronunciation }) => [term, pronunciation]);
-  return JSON.stringify([draft.speakingRate, voiceOverrides, lexicon]);
+  return JSON.stringify([draft.speakingRate, draft.chatDuringDialogue, voiceOverrides, lexicon]);
 }
 
 export function areSpeechSettingsDraftsEqual(
@@ -176,6 +177,7 @@ export function speechSettingsDraftFromForm(
   return {
     draft: {
       speakingRate: values.speakingRate,
+      chatDuringDialogue: values.chatDuringDialogue,
       voiceOverrides: Object.fromEntries(values.voiceOverrides.map((row) => [row.key, row.voice])),
       lexicon: values.lexicon.map(({ term, pronunciation }) => ({ term, pronunciation })),
     },

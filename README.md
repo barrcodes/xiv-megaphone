@@ -64,6 +64,13 @@ names, like your Warrior of Light's name.
 You can also adjust the speaking rate under **General**. Your speech settings
 follow your account across computers.
 
+For long quest dialogue queues, TextToTalk has a **Cancel Speech on Text
+Advance** option under **Configuration → Synthesizer Settings → General** (with
+**Read NPC Dialogue from Dialogue Window** enabled). Turn this option **off**
+to keep listening while you advance quest text. When it is on, TextToTalk sends
+a cancel as you advance; Megaphone clears the current NPC line and its pending
+NPC queue when that cancel arrives.
+
 ### Volume
 
 Once connected, use the sidebar slider to balance generated speech with in-game voice acting. Megaphone remembers your setting, follows FFXIV's master and voice volumes, and adjusts for differences in loudness between voices.

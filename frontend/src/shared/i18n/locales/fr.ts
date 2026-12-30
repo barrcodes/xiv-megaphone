@@ -1,4 +1,14 @@
 export const fr = {
+  playback: {
+    controls: "Commandes de lecture",
+    npcRemaining: "PNJ en attente : {{count}}",
+    skipCurrent: "Passer l’audio actuel",
+    clearNpcQueue: "Vider la file des PNJ",
+    stopAll: "Tout arrêter",
+    npcQueueFull:
+      "La file audio des PNJ est pleine. {{count}} dernière(s) réplique(s) n’ont pas été ajoutées.",
+    npcQueueMissed: "{{count}} réplique(s) de PNJ ont été manquées lorsque la file était pleine.",
+  },
   common: {
     cancel: "Annuler",
     close: "Fermer",
@@ -185,6 +195,20 @@ export const fr = {
     loadFailed: "Impossible de charger vos paramètres vocaux.",
     retryLoad: "Réessayer",
     speakingRate: "Vitesse de lecture",
+    chatDuringDialogue: "Chat pendant les dialogues",
+    chatDuringDialogueModes: {
+      "finish-current": "Terminer le message de chat en cours",
+      interleave: "Alterner les messages",
+      interrupt: "Interrompre le chat immédiatement",
+    },
+    chatDuringDialogueDescriptions: {
+      "finish-current":
+        "Laisse finir le message de chat actif, puis donne la priorité au dialogue des PNJ et retient le reste du chat jusqu’à sa fin.",
+      interleave:
+        "Les messages en attente peuvent passer avant ou entre les répliques des PNJ sans les interrompre.",
+      interrupt:
+        "Le dialogue des PNJ coupe immédiatement le chat ; le reste attend la fin du dialogue.",
+    },
     rateRange: "Plage : 0,5× à 2,0×",
     voiceChanges: "Voix des personnages",
     voiceDescription: "Choisissez une voix pour un personnage.",

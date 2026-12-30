@@ -31,7 +31,12 @@ describe("readSelectedLegacySpeechSettings", () => {
     );
     expect(readSelectedLegacySpeechSettings()).toEqual({
       kind: "unavailable",
-      settings: { speakingRate: 1.25, voiceOverrides: {}, lexicon: [] },
+      settings: {
+        speakingRate: 1.25,
+        chatDuringDialogue: "finish-current",
+        voiceOverrides: {},
+        lexicon: [],
+      },
     });
     expect(existsSync(join(userData, "active.json"))).toBe(false);
   });
@@ -43,6 +48,7 @@ describe("readSelectedLegacySpeechSettings", () => {
       join(userData, "presets", "default.json"),
       JSON.stringify({
         speakingRate: 1.6,
+        chatDuringDialogue: "finish-current",
         voiceOverrides: { Ysayle: "Legacy voice" },
         lexicon: {},
       }),
@@ -52,6 +58,7 @@ describe("readSelectedLegacySpeechSettings", () => {
       kind: "custom",
       settings: {
         speakingRate: 1.6,
+        chatDuringDialogue: "finish-current",
         voiceOverrides: { Ysayle: "Legacy voice" },
         lexicon: [],
       },
@@ -65,6 +72,7 @@ describe("readSelectedLegacySpeechSettings", () => {
       join(userData, "presets", "chosen.json"),
       JSON.stringify({
         speakingRate: 1.4,
+        chatDuringDialogue: "finish-current",
         voiceOverrides: { Alisaie: "Voice A", Urianger: "Voice B" },
         lexicon: { first: "one", second: "two" },
       }),
@@ -78,6 +86,7 @@ describe("readSelectedLegacySpeechSettings", () => {
       kind: "custom",
       settings: {
         speakingRate: 1.4,
+        chatDuringDialogue: "finish-current",
         voiceOverrides: { Alisaie: "Voice A", Urianger: "Voice B" },
         lexicon: [
           { term: "first", pronunciation: "one" },

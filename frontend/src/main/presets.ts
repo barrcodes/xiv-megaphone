@@ -8,6 +8,7 @@ const activeFile = join(app.getPath("userData"), "active.json");
 
 const DEFAULT_SPEECH_SETTINGS: SpeechSettingsDraft = {
   speakingRate: 1.25,
+  chatDuringDialogue: "finish-current",
   voiceOverrides: {},
   lexicon: [],
 };
@@ -91,7 +92,12 @@ function readLegacyPreset(activePresetId: string): LegacySpeechSettings {
       }
       lexicon.push({ term, pronunciation });
     }
-    const settings = { speakingRate: preset.speakingRate, voiceOverrides, lexicon };
+    const settings = {
+      speakingRate: preset.speakingRate,
+      chatDuringDialogue: "finish-current" as const,
+      voiceOverrides,
+      lexicon,
+    };
     if (
       settings.speakingRate === DEFAULT_SPEECH_SETTINGS.speakingRate &&
       Object.keys(voiceOverrides).length === 0 &&

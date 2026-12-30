@@ -1,4 +1,15 @@
 export const de = {
+  playback: {
+    controls: "Wiedergabesteuerung",
+    npcRemaining: "NPC in Warteschlange: {{count}}",
+    skipCurrent: "Aktuelle überspringen",
+    clearNpcQueue: "NPC-Warteschlange leeren",
+    stopAll: "Alles stoppen",
+    npcQueueFull:
+      "Die NPC-Warteschlange ist voll. {{count}} neueste Zeile(n) wurden nicht eingereiht.",
+    npcQueueMissed:
+      "{{count}} NPC-Zeile(n) gingen verloren, als die Wiedergabewarteschlange voll war.",
+  },
   common: {
     cancel: "Abbrechen",
     close: "Schließen",
@@ -187,6 +198,19 @@ export const de = {
     loadFailed: "Deine Einstellungen für die Sprachausgabe konnten nicht geladen werden.",
     retryLoad: "Erneut versuchen",
     speakingRate: "Sprechgeschwindigkeit",
+    chatDuringDialogue: "Chat während Dialogen",
+    chatDuringDialogueModes: {
+      "finish-current": "Aktuelle Chatnachricht beenden",
+      interleave: "Nachrichten abwechselnd abspielen",
+      interrupt: "Chat sofort unterbrechen",
+    },
+    chatDuringDialogueDescriptions: {
+      "finish-current":
+        "Aktive Chatnachricht fertig abspielen, dann NPC-Dialoge bevorzugen und übrigen Chat bis zum Dialogende zurückhalten.",
+      interleave:
+        "Chatnachrichten können vor oder zwischen NPC-Zeilen laufen, ohne diese zu unterbrechen.",
+      interrupt: "NPC-Dialoge stoppen Chat sofort; übriger Chat wartet bis zum Dialogende.",
+    },
     rateRange: "Bereich: 0,5× bis 2,0×",
     voiceChanges: "Charakterstimmen",
     voiceDescription: "Wähle aus, welche Stimme ein Charakter verwenden soll.",
