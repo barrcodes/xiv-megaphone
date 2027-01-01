@@ -3,6 +3,8 @@
 
   <img src="frontend/art-assets/icon-wake-256.png" alt="Megaphone" width="128" />
 
+[English](README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md)
+
 ### Hear the story you've been reading.
 
 Bring unvoiced Final Fantasy XIV dialogue to life with natural, expressive AI voices that respond in real time. Available on Windows.
